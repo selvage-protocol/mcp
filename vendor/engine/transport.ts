@@ -49,8 +49,8 @@ const textEncoder = new TextEncoder();
  * undercount by up to three times, which is the difference between refusing a message and
  * delivering one three times the bound.
  */
-function textOver(encoder: TextEncoder, text: string): boolean {
-  return encoder.encode(text).length > MAX_INBOUND_MESSAGE_BYTES;
+function textOver(text: string): boolean {
+  return textEncoder.encode(text).length > MAX_INBOUND_MESSAGE_BYTES;
 }
 
 export interface TransportHandlers {
@@ -140,6 +140,19 @@ export function openSocket(
       }
     };
 
+
+    let oversizeRefused = false;
+    const refuseOversize = (): void => {
+      if (oversizeRefused) {
+        return;
+      }
+      oversizeRefused = true;
+      try {
+        socket.close();
+      } catch {
+        // Already gone.
+      }
+    };
     socket.onopen = () => {
       settle(() => {
         resolve({
@@ -159,24 +172,15 @@ export function openSocket(
       });
     };
     socket.onmessage = (message) => {
-    let oversizeRefused = false;
-    const refuseOversize = (): void => {
       if (oversizeRefused) {
         return;
       }
-      oversizeRefused = true;
-      try {
-        socket.close();
-      } catch {
-        // Already gone.
-      }
-    };
       // The bound is judged here, before delivery, because only the Node factory can carry
       // it into `ws`: a browser socket has no `maxPayload`, and a custom factory may have
       // none either. Over the bound the message is not delivered and the socket ends, which
       // is what `ws` does over it and what §2.1 says an over-bound message gets.
       if (typeof message.data === 'string') {
-        if (textOver(textEncoder, message.data)) {
+        if (textOver(message.data)) {
           refuseOversize();
           return;
         }

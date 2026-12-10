@@ -1060,12 +1060,13 @@ export class Session {
         this.live = true;
         void this.applyFromRoom(event.path);
         // Recording reads the replica and renders a hunk for the activity sink. A throw
-        // here would propagate out of the engine's emit, inside its socket handler, and
-        // end the process: record it as a problem and carry on, as applyFromRoom does.
+        // there is contained and noted as a problem, as applyFromRoom does, and the waiters
+        // are still woken: the change landed even if recording it did not.
         try {
           this.recordDocument(event.path);
         } catch (error: unknown) {
           this.note(event.path, 'room-error', `recording the change to ${event.path} failed: ${sentence(error)}`);
+          this.wakeWaiters();
         }
         break;
       }
@@ -1084,6 +1085,7 @@ export class Session {
           this.recordPeers(event.peers);
         } catch (error: unknown) {
           this.note(undefined, 'room-error', `recording the room's peers failed: ${sentence(error)}`);
+          this.wakeWaiters();
         }
         break;
       }
@@ -1655,24 +1657,16 @@ export class Session {
   }
 
   /**
-   * Settles every wait a session that is ending was holding. It is the session that is gone and
+   * Settles every wait this session is holding, with the ended report. Used when the session
+   * is left and when the transport's input ends: a `wait_for_change` held to its deadline must
+   * not hold the process past the client that closed stdin. It is the session that is gone and
    * not the room, so the report says nothing about a connection that may come back.
    */
-  private endWaits(): void {
+  endWaits(): void {
     for (const end of [...this.waitEnders]) {
       end();
     }
     this.waitEnders.clear();
-  }
-
-  /**
-   * Settles every held wait without leaving the room: what the transport calls when its
-   * input ends, so a `wait_for_change` held to its deadline does not hold the process
-   * past the client that closed stdin. The waits answer with the ended report, exactly
-   * as a wait settled by {@link leave} does.
-   */
-  settleWaits(): void {
-    this.endWaits();
   }
 
   /** The report a wait gets when the session it was watching is left: nothing, and no deadline. */

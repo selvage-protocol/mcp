@@ -631,7 +631,7 @@ function boundedHolds(paths: readonly string[]): string[] {
 }
 
 /**
- * The most replay marks a receiver keeps for keys no applied state commits.
+ * The most replay marks a receiver keeps in all, committed keys included.
  *
  * `PROTOCOL.md` §13.3 sanctions the cap: a peer holding the room key can announce keys
  * without bound, and a receiver that keeps every mark carries that state for the life of

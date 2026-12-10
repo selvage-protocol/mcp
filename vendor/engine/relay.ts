@@ -1257,12 +1257,10 @@ export class RelaySession {
     try {
       while (this.inbox.length > 0) {
         const frame = this.inbox.shift();
-        if (frame !== undefined) {
-          this.inboxBytes -= frameBytes(frame);
-        }
         if (frame === undefined) {
           break;
         }
+        this.inboxBytes -= frameBytes(frame);
         await this.process(frame);
       }
     } finally {

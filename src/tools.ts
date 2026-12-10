@@ -149,11 +149,15 @@ function displayName(args: Readonly<Record<string, unknown>>, env: Environment):
  * JavaScript string length, which is the UTF-16 unit count the section counts in.
  */
 function displayNameProblem(name: string): string | undefined {
-  if (name.trim() === '') {
+  // Judged trimmed, as the server judges it: padding past the bound whose trimmed form
+  // fits is seated there, so it is not refused here either. The control-character test
+  // stays on the name as sent, where a control character is what it is anywhere.
+  const trimmed = name.trim();
+  if (trimmed === '') {
     return '"display_name" is blank: a seat\'s name cannot be empty';
   }
-  if (name.length > MAX_DISPLAY_NAME_UNITS) {
-    return `"display_name" is ${name.length} UTF-16 code units, over the ${MAX_DISPLAY_NAME_UNITS} a seat's name may carry: choose a shorter one`;
+  if (trimmed.length > MAX_DISPLAY_NAME_UNITS) {
+    return `"display_name" is ${trimmed.length} UTF-16 code units, over the ${MAX_DISPLAY_NAME_UNITS} a seat's name may carry: choose a shorter one`;
   }
   if (/[\u0000-\u001F\u007F-\u009F]/.test(name)) {
     return '"display_name" contains a control character: choose a name without one';
