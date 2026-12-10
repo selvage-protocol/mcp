@@ -553,6 +553,11 @@ export type Payload =
 export interface Verdict {
   ok: boolean;
   reason?: DropReason;
+  /**
+   * Neither applied nor refused: a closing handed to a receiver holding no verified state
+   * (§13.10), which moves no mark. `ok` is false and `reason` stays unset.
+   */
+  ignored?: boolean;
   /** The key id whose signature verified, or the one the frame claimed. */
   sender?: string;
   /**
@@ -803,7 +808,7 @@ export function isContent(plaintext: Uint8Array): boolean {
 // --- the reader -----------------------------------------------------------------
 
 /** One of §6.1's read steps that is also a client rule, so the census removes it here. */
-export type ReaderGuard = 'ignore-issued' | 'ignore-roles';
+export type ReaderGuard = 'ignore-issued' | 'ignore-roles' | 'obey-orphan-closing';
 
 export interface ReaderOptions {
   roomId: string;
@@ -1159,6 +1164,26 @@ export class Reader {
     const payload = readPayload(envelope.kind, plaintext);
     if (payload === undefined) {
       return refused('bad_payload', envelope);
+    }
+    // A closing that arrives while this receiver holds no verified state is ignored, neither
+    // applied nor refused (§6.1's marks rule, §13.10): with nothing applied there is nothing to
+    // order it against, and obeying it would move the issued mark with one frame and lock out
+    // the state below it. No mark moves.
+    if (
+      payload.kind === 'closing' &&
+      this.issued === 0 &&
+      !this.guards.has('obey-orphan-closing')
+    ) {
+      return {
+        ok: false,
+        ignored: true,
+        sender: id,
+        verified: encodeKey(sender),
+        kind: envelope.kind,
+        counter: envelope.counter,
+        plaintext,
+        payload,
+      };
     }
     // Step 9: a state or a closing is ordered by its own `issued`.
     const issued = payloadIssued(payload);

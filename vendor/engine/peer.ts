@@ -1016,6 +1016,12 @@ export class PeerSession {
     const issued = this.reader.issued;
     const ended = this.reader.ended;
     const verdict = await this.reader.read(frame);
+    if (verdict.ignored) {
+      if (this.recordFrames) {
+        this.ignored.push(index);
+      }
+      return { status: 'ignored', kind: verdict.kind ?? 0 };
+    }
     if (!verdict.ok) {
       this.noteRefusal(clock, verdict);
       return this.refuse(index, verdict.reason);
@@ -1648,6 +1654,10 @@ export class PeerSession {
   mutate(name: string): void {
     if (name === 'ignore-roles' || name === 'ignore-issued') {
       this.reader.guards.add(name);
+    } else if (name === 'any-closing') {
+      // The census removes §13.10's ignore at the session layer; the reader's orphan-closing
+      // guard is the same rule's byte-layer half, so it comes out with it.
+      this.reader.guards.add('obey-orphan-closing');
     } else if ((HOST_MUTATIONS as readonly string[]).includes(name)) {
       if (this.host === undefined) {
         throw new Error(`no host publishes here, so ${JSON.stringify(name)} removes nothing`);
