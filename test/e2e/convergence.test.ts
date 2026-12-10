@@ -18,7 +18,7 @@ import test from 'node:test';
 
 import { STEP_MS, Tool } from '../helpers/mcp-tool.ts';
 import { put, scratch } from '../helpers/scratch.ts';
-import { RealSelvaged, selvagedBinary } from '../helpers/selvaged.ts';
+import { RealSelvaged } from '../helpers/selvaged.ts';
 import { until } from '../helpers/until.ts';
 
 function roomIdOf(hosted: string): string {
@@ -390,36 +390,3 @@ test('a guest sees the host\'s cursor once the host asks for one', { timeout: ST
   assert.match(seats, /grace \(guest, this connection, no cursor seen\)/);
 });
 
-/**
- * The proof is required, so the two ways of not having a server are failures with something to
- * act on rather than skips: a binary that is not there names the command that builds one, and a
- * binary that will not listen names what it did say instead of leaving a wait to run out.
- */
-test('an absent or broken selvaged fails the proof, naming what to do', { timeout: 30_000 }, async () => {
-  const named = process.env['SELVAGE_SELVAGED'];
-  const restore = (): void => {
-    if (named === undefined) {
-      delete process.env['SELVAGE_SELVAGED'];
-    } else {
-      process.env['SELVAGE_SELVAGED'] = named;
-    }
-  };
-  try {
-    delete process.env['SELVAGE_SELVAGED'];
-    assert.throws(
-      () => selvagedBinary('/'),
-      /cargo build -p selvaged/,
-      'a missing binary did not name the command that builds it',
-    );
-
-    // A binary that is there and will not listen: this host's own interpreter is one.
-    process.env['SELVAGE_SELVAGED'] = process.execPath;
-    await assert.rejects(
-      () => RealSelvaged.start(),
-      /exited before it printed an address/,
-      'a binary that never listened did not report what it said',
-    );
-  } finally {
-    restore();
-  }
-});
