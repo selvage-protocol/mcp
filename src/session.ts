@@ -37,7 +37,7 @@ import type { Engine, TextChange } from '../vendor/bridge/index.ts';
 import { hasLoneSurrogate } from '../vendor/bridge/editing.ts';
 import { sessionBase } from '../vendor/engine/index.ts';
 import type { EngineEvent, PeerInfo, Role, SessionInfo } from '../vendor/engine/index.ts';
-import { MAX_HUNK_LINES, positionAt, renderHunk } from './changes.ts';
+import { MAX_HUNK_LINES, positionIndex, renderHunk } from './changes.ts';
 import type { Position } from './changes.ts';
 import { enumerateGrant, readGrantedFile, writeGrantedFile } from './grant.ts';
 import type { GrantCut } from './grant.ts';
@@ -681,6 +681,9 @@ export class Session {
     const aware = new Set<string>();
     const where = new Map<string, string>();
     const cursors = new Map<string, CursorPosition>();
+    // One line index per document this call resolves cursors in, built from one read of its
+    // text: peers sharing a document share the index instead of each rescanning it.
+    const indexByPath = new Map<string, (offset: number) => Position>();
     for (const presence of engine.presence()) {
       const peer: PeerInfo | undefined = presence.peer;
       const state = presence.state;
@@ -699,11 +702,15 @@ export class Session {
       if (resolved === undefined) {
         continue;
       }
-      const text = engine.text(state.path);
+      let index = indexByPath.get(state.path);
+      if (index === undefined) {
+        index = positionIndex(engine.text(state.path));
+        indexByPath.set(state.path, index);
+      }
       cursors.set(peer.peer_id, {
         path: state.path,
-        anchor: positionAt(text, resolved.anchor),
-        head: positionAt(text, resolved.head),
+        anchor: index(resolved.anchor),
+        head: index(resolved.head),
       });
     }
     const info = engine.session();
