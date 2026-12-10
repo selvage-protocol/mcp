@@ -435,7 +435,7 @@ export class Session {
    * a `session_host` and a `session_join` can be in flight together, and `assertFree` is a
    * check-then-act across the walk and the engine call: without this both would open a room.
    */
-  private mutation: Promise<void> = Promise.resolve();
+  private readonly mutations = new Map<string, Promise<void>>();
   /**
    * The watermark a wait reads: each path's text as of the last thing this session accounted
    * for, so a wait diffs against what the agent has already seen and not against where the
@@ -801,7 +801,7 @@ export class Session {
       const deadline = setTimeout(() => {
         // The deadline re-reads before it gives up, so a change that landed on the last frame is
         // reported rather than called a quiet room.
-        check(() => this.deadlineReport(watch, options.timeoutMs));
+        check(() => ({ ...this.summary(watch ?? this.defaultWatch(), true, false), timeoutMs: options.timeoutMs }));
       }, options.timeoutMs);
       const end = (): void => {
         finish(this.endedReport(watched));
@@ -864,7 +864,7 @@ export class Session {
    * from `next` is that caller's own refusal and publishes nothing.
    */
   async transform(path: string, next: (replica: string) => string): Promise<EditOutcome> {
-    return await this.serializedEdit(path, () => this.editNow(path, next));
+    return await chain(this.editing, path, () => this.editNow(path, next));
   }
 
   private async editNow(path: string, next: (replica: string) => string): Promise<EditOutcome> {
@@ -875,9 +875,8 @@ export class Session {
         `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`,
       );
     }
-    const refusal = publishRefusal(path);
-    if (refusal !== undefined) {
-      throw refusal;
+    if (!isGrantedPath(path)) {
+      throw new SessionRefused('not-granted', `${JSON.stringify(path)} is not a path the grant names`);
     }
     await engine.open(path);
     let wanted: string;
@@ -1159,13 +1158,6 @@ export class Session {
     return chain(this.writing, path, work);
   }
 
-  /**
-   * One local edit of a path at a time: the second is held until the first has published, so it
-   * reads the replica the first left rather than the text both started from.
-   */
-  private serializedEdit<T>(path: string, work: () => Promise<T>): Promise<T> {
-    return chain(this.editing, path, work);
-  }
 
   /**
    * One session-level mutation at a time: `host`, `join` and `leave` each check what the process
@@ -1174,12 +1166,7 @@ export class Session {
    * by a refusal that was the previous caller's own.
    */
   private mutating<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.mutation.then(work, work);
-    this.mutation = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    return chain(this.mutations, '', work);
   }
 
   /** A host seeds the paths the room is holding and it has no document for (`§13.7`, §5). */
@@ -1555,7 +1542,7 @@ export class Session {
     if (changes.length === 0 && !peers && !listing) {
       // A room that is no longer live would otherwise keep a wait until its deadline for an
       // answer that is not coming.
-      return this.live ? undefined : this.summary(watched, false, true, 0);
+      return this.live ? undefined : this.summary(watched, false, true);
     }
     const info = engine.session();
     for (const path of committed) {
@@ -1618,18 +1605,9 @@ export class Session {
     ];
   }
 
-  private deadlineReport(watch: readonly string[] | undefined, timeoutMs: number): WaitReport {
-    const watched = watch ?? this.defaultWatch();
-    return { ...this.summary(watched, true, false, 0), timeoutMs };
-  }
 
   /** A report that carries no change: a deadline that passed, or a room that ended. */
-  private summary(
-    watched: readonly string[],
-    timedOut: boolean,
-    ended: boolean,
-    omitted: number,
-  ): WaitReport {
+  private summary(watched: readonly string[], timedOut: boolean, ended: boolean): WaitReport {
     const engine = this.requireLive('waiting for a change');
     const info = engine.session();
     return {
@@ -1638,7 +1616,7 @@ export class Session {
       listingChanged: false,
       timedOut,
       ended,
-      omitted,
+      omitted: 0,
       watched: watched.length,
       documents: info.documents.length,
       participants: participantCount(info),
@@ -1743,18 +1721,6 @@ const SEAT_MARGIN_MS = 1_000;
 /** How often a published cursor is renewed when neither the caller nor the room names a window. */
 const DEFAULT_CURSOR_RENEW_MS = 15_000;
 
-/**
- * What to do with a path this session is asked to publish into the room: the grant's own name
- * rules and the size a session carries, which is the same gate the bridge puts on publishing an
- * edit (`seedRefusal`). The room's listing is deliberately not asked here — a host's file created
- * after its last walk is shareable and simply not listed yet.
- */
-function publishRefusal(path: string): SessionRefused | undefined {
-  if (!isGrantedPath(path)) {
-    return new SessionRefused('not-granted', `${JSON.stringify(path)} is not a path the grant names`);
-  }
-  return undefined;
-}
 
 /** A caller's change, checked against the text it says it changes. Absent checks fail as indices. */
 function assertChange(change: TextChange, length: number): void {
