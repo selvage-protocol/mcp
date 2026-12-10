@@ -141,6 +141,13 @@ export interface TransportIO {
    * same queue as a response and never carries a request.
    */
   readonly onWriter?: (write: (message: JsonRpcMessage) => void) => void;
+  /**
+   * Called when the input ends, before the tasks still in flight are drained. A held
+   * `wait_for_change` outlives its deadline by minutes, and the client that closed stdin
+   * is not waiting for it: settling those waits here is what lets the drain finish and
+   * the process follow its client out, instead of holding the exit for the deadline.
+   */
+  readonly onClosed?: () => void;
 }
 
 /**
@@ -224,7 +231,10 @@ export async function serve(server: Server, io: TransportIO): Promise<void> {
     io.input.on('data', (chunk: string) => {
       reader.push(chunk);
     });
-    io.input.on('end', done);
+    io.input.on('end', () => {
+      io.onClosed?.();
+      done();
+    });
     io.input.on('error', failed);
   });
 

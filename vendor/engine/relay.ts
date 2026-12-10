@@ -242,6 +242,8 @@ export class RelaySession {
 
   /** The frames that arrived before the session existed, in arrival order. */
   private readonly inbox: QueuedFrame[] = [];
+  /** The queued frames' byte total, charged beside their count in {@link enqueue}. */
+  private inboxBytes = 0;
   private draining = false;
 
   /** The awareness client id this connection announced, which its session publishes under. */
@@ -1229,16 +1231,20 @@ export class RelaySession {
   }
 
   private enqueue(frame: QueuedFrame): void {
-    if (this.inbox.length >= MAX_INBOX_FRAMES) {
+    const size = frameBytes(frame);
+    if (this.inbox.length >= MAX_INBOX_FRAMES || this.inboxBytes + size > MAX_INBOX_BYTES) {
       // The socket delivers faster than the session verifies, and the queue is this client's
-      // own memory (§2.1: a client bounds what it holds). Past the bound the connection is
+      // own memory (§2.1: a client bounds what it holds). Past either bound the connection is
       // dropped the way a transport bound drops it: what is queued goes, and the close is an
-      // ordinary drop, which a guest re-seats from (§9.1) and a host ends on.
+      // ordinary drop, which a guest re-seats from (§9.1) and a host ends on. The byte bound
+      // is what stops the count bound admitting 4096 maximal frames.
       this.inbox.length = 0;
+      this.inboxBytes = 0;
       this.socket?.close(1008, 'inbound queue full');
       return;
     }
     this.inbox.push(frame);
+    this.inboxBytes += size;
     void this.drain();
   }
 
@@ -1254,6 +1260,7 @@ export class RelaySession {
         if (frame === undefined) {
           break;
         }
+        this.inboxBytes -= frameBytes(frame);
         await this.process(frame);
       }
     } finally {
@@ -1487,7 +1494,14 @@ export class RelaySession {
 
   private emit(event: RelayEvent): void {
     for (const listener of this.listeners) {
-      listener(event);
+      // A listener is an observer of the frame path, and emit runs inside the drain
+      // loop: one that throws must not abort the loop, strand the frames queued behind
+      // this one, or surface as an unhandled rejection that ends the process.
+      try {
+        listener(event);
+      } catch {
+        // The observer failed; the session carries on without it.
+      }
     }
   }
 
@@ -1604,6 +1618,25 @@ function awarenessClientId(crypto: FrameCrypto): number {
  * is keeping up, and only a flood reaches it.
  */
 export const MAX_INBOX_FRAMES = 4096;
+
+/**
+ * The most bytes a relay queues ahead of its session: one maximal inbound message.
+ *
+ * The count bound alone admits 4096 frames of up to the transport bound each, which is
+ * not a bound on what the client holds in any useful unit. Charging the queue in bytes
+ * beside the count keeps the queued total at one message the socket was already willing
+ * to buffer.
+ */
+export const MAX_INBOX_BYTES = MAX_INBOUND_MESSAGE_BYTES;
+
+const inboxTextEncoder = new TextEncoder();
+
+function frameBytes(frame: QueuedFrame): number {
+  if (frame.binary !== undefined) {
+    return frame.binary.byteLength;
+  }
+  return frame.text === undefined ? 0 : inboxTextEncoder.encode(frame.text).length;
+}
 
 function defaultFactory(url: string): WebSocketLike {
   return new WebSocket(url, { maxPayload: MAX_INBOUND_MESSAGE_BYTES }) as unknown as WebSocketLike;

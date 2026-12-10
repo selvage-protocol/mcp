@@ -22,6 +22,7 @@ import {
   MESSAGE_SYNC,
   skipAuth,
 } from './sync.ts';
+import { LISTING_CEILING, listingBound, listingPathBytes } from './limits.ts';
 
 /** The five kinds this version defines, in the order §6.1 gives them. */
 export const KINDS: readonly number[] = [0, 1, 2, 3, 4];
@@ -426,6 +427,17 @@ export interface SealRecipe {
 }
 
 /**
+ * The largest sealed frame this client will hand the relay, in encoded bytes.
+ *
+ * The reference server ends a connection that sends past its inbound frame bound
+ * (`schema/limits.json`'s `inbound_frame`, `PROTOCOL.md` §2.1) the way a dropped socket
+ * ends, so a frame sealed past it does not deliver a large reply: it kills the session
+ * that authored it, and the joiner retries into the same reply. `seal` refusing past the
+ * bound turns that into the ordinary could-not-publish path instead.
+ */
+export const MAX_SEALED_FRAME_BYTES = 8 * 1024 * 1024;
+
+/**
  * Seal and sign one frame: the bytes a `selvage/2` client hands the relay.
  *
  * A recipe whose fields are not what §6.1's table writes is refused instead of sealed: a
@@ -438,6 +450,10 @@ export async function seal(
   recipe: SealRecipe,
   plaintext: Uint8Array,
 ): Promise<Uint8Array | undefined> {
+  // A plaintext already past the sealed bound can only encode larger.
+  if (plaintext.length > MAX_SEALED_FRAME_BYTES) {
+    return undefined;
+  }
   const counts = [recipe.kind, recipe.epoch, recipe.counter];
   if (
     counts.some((value) => !Number.isSafeInteger(value) || value < 0) ||
@@ -475,7 +491,8 @@ export async function seal(
   if (signature === undefined || signature.length !== 64) {
     return undefined;
   }
-  return encodeEnvelope({ ...unsigned, signature });
+  const encoded = encodeEnvelope({ ...unsigned, signature });
+  return encoded.length <= MAX_SEALED_FRAME_BYTES ? encoded : undefined;
 }
 
 /** The AEAD's output, with the frame's own associated data — §6.1's step 7. */
@@ -587,6 +604,41 @@ export function usablePath(path: string): boolean {
 
 /** §13.3's and §13.7's bound on one path, in the bytes a listing carries it as. */
 export const MAX_PATH_BYTES = 4096;
+
+/**
+ * A hold set cut to §13.3's listing ceiling, the unusable paths already dropped.
+ *
+ * The ceiling binds the host's seal, and a receiver that kept a whole hold set a sender
+ * wrote past it would rebuild that set on every frame (`openSet` in the relay walks every
+ * sender's holds after each drained frame), so one holds frame made every later frame
+ * pay for its paths. The cut is the listing walk's own rule: stop where the seal stops.
+ */
+function boundedHolds(paths: readonly string[]): string[] {
+  const kept: string[] = [];
+  let bytes = 0;
+  for (const path of paths) {
+    if (!usablePath(path)) {
+      continue;
+    }
+    const size = listingPathBytes(path);
+    if (listingBound(LISTING_CEILING, kept.length, bytes, size) !== undefined) {
+      break;
+    }
+    kept.push(path);
+    bytes += size;
+  }
+  return kept;
+}
+
+/**
+ * The most replay marks a receiver keeps in all, committed keys included.
+ *
+ * `PROTOCOL.md` §13.3 sanctions the cap: a peer holding the room key can announce keys
+ * without bound, and a receiver that keeps every mark carries that state for the life of
+ * the room. Committed keys are never pruned; among the rest the most recently announced
+ * survive, which is the order {@link Reader.advance} maintains.
+ */
+export const MAX_MARKS = 1024;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -924,7 +976,27 @@ export class Reader {
   }
 
   private advance(id: string, counter: number): void {
-    this.marks.set(id, Math.max(this.markOf(id), counter));
+    const mark = Math.max(this.markOf(id), counter);
+    // Reinsertion keeps the map in least-to-most-recently-advanced order, which is the
+    // order the cap below prunes in.
+    this.marks.delete(id);
+    this.marks.set(id, mark);
+    if (this.marks.size > MAX_MARKS) {
+      this.pruneMarks();
+    }
+  }
+
+  /** Drops the oldest marks no applied state commits, until the cap holds again. */
+  private pruneMarks(): void {
+    const committedIds = new Set([...this.committed.values()].map((entry) => entry.id));
+    for (const id of this.marks.keys()) {
+      if (this.marks.size <= MAX_MARKS) {
+        return;
+      }
+      if (!committedIds.has(id)) {
+        this.marks.delete(id);
+      }
+    }
   }
 
   /**
@@ -948,7 +1020,7 @@ export class Reader {
       this.issued = payload.issued;
       this.ended = true;
     } else if (payload.kind === 'holds') {
-      this.holds.set(sender, payload.holds.filter(usablePath));
+      this.holds.set(sender, boundedHolds(payload.holds));
     }
     return {
       ok: true,

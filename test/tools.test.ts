@@ -201,6 +201,15 @@ test('the display name is the argument, then the variable, then the fixed defaul
     const byDefault = bench();
     await call(byDefault, 'session_host', { folder: root, server_url: 'ws://room.example' });
     assert.equal(byDefault.factory.hosted[0]?.displayName, 'agent');
+
+    const tooLong = bench();
+    const refused = await call(tooLong, 'session_host', {
+      folder: root,
+      server_url: 'ws://room.example',
+      display_name: 'x'.repeat(33),
+    });
+    assert.match(String((refused as { readonly content?: readonly { readonly text?: unknown }[] }).content?.[0]?.text), /UTF-16 code units/);
+    assert.equal(tooLong.factory.hosted.length, 0, 'an over-long name opens nothing');
   } finally {
     await remove(root);
   }

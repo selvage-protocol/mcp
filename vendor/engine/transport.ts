@@ -26,17 +26,32 @@ export type WebSocketFactory = (url: string) => WebSocketLike;
 export const SOCKET_OPEN = 1;
 
 /**
- * The largest WebSocket message a Node socket will buffer, in bytes: handed to `ws` as its
- * `maxPayload`, which also bounds what a compressed message may inflate to. Left unset, `ws`
- * reads up to 100 MiB into memory before anything in the engine can judge the size, so a
- * server could make a client hold that much per message for the cost of a small compressed one.
+ * The largest WebSocket message the engine will take delivery of, in bytes. The Node factory
+ * hands it to `ws` as its `maxPayload`, which also bounds what a compressed message may
+ * inflate to and stops an oversize message at the socket. Left unset there, `ws` reads up
+ * to 100 MiB into memory before anything can judge the size, so a server could make a client
+ * hold that much per message for the cost of a small compressed one.
  *
- * Over it, `ws` ends the connection, which is what `PROTOCOL.md` §2.1 says a message over a
- * transport bound does: a dropped socket, with no session error. 16 MiB is the informative
- * bound that section names and twice the reference server's own (`MAX_FRAME_BYTES`, 8 MiB),
- * so no message a conforming server relays comes near it.
+ * `openSocket` judges the same bound again before delivery, because a browser socket has no
+ * `maxPayload` and a custom factory may have none either: without that second judgment the
+ * bound held only on Node. Over it, the message is not delivered and the socket ends, which
+ * is what `PROTOCOL.md` §2.1 says a message over a transport bound gets: a dropped socket,
+ * with no session error. 16 MiB is the informative bound that section names and twice the
+ * reference server's own (`MAX_FRAME_BYTES`, 8 MiB), so no message a conforming server
+ * relays comes near it.
  */
 export const MAX_INBOUND_MESSAGE_BYTES = 16 * 1024 * 1024;
+
+const textEncoder = new TextEncoder();
+
+/**
+ * Whether a text message's UTF-8 byte count is over the bound. Counting characters would
+ * undercount by up to three times, which is the difference between refusing a message and
+ * delivering one three times the bound.
+ */
+function textOver(text: string): boolean {
+  return textEncoder.encode(text).length > MAX_INBOUND_MESSAGE_BYTES;
+}
 
 export interface TransportHandlers {
   onText(text: string): void;
@@ -125,6 +140,18 @@ export function openSocket(
       }
     };
 
+    let oversizeRefused = false;
+    const refuseOversize = (): void => {
+      if (oversizeRefused) {
+        return;
+      }
+      oversizeRefused = true;
+      try {
+        socket.close();
+      } catch {
+        // Already gone.
+      }
+    };
     socket.onopen = () => {
       settle(() => {
         resolve({
@@ -144,14 +171,29 @@ export function openSocket(
       });
     };
     socket.onmessage = (message) => {
-      // The frame's kind is in the data's type, never in whether it happens to decode as
-      // UTF-8: a text frame is a string, and everything else is a y-protocols payload.
+      if (oversizeRefused) {
+        return;
+      }
+      // The bound is judged here, before delivery, because only the Node factory can carry
+      // it into `ws`: a browser socket has no `maxPayload`, and a custom factory may have
+      // none either. Over the bound the message is not delivered and the socket ends, which
+      // is what `ws` does over it and what §2.1 says an over-bound message gets.
       if (typeof message.data === 'string') {
+        if (textOver(message.data)) {
+          refuseOversize();
+          return;
+        }
+        // The frame's kind is in the data's type, never in whether it happens to decode as
+        // UTF-8: a text frame is a string, and everything else is a y-protocols payload.
         handlers.onText(message.data);
         return;
       }
       const bytes = toBytes(message.data);
       if (bytes !== undefined) {
+        if (bytes.byteLength > MAX_INBOUND_MESSAGE_BYTES) {
+          refuseOversize();
+          return;
+        }
         handlers.onBinary(bytes);
       }
     };

@@ -470,6 +470,8 @@ export class Session {
   private cut: GrantCut | undefined;
   private live = false;
   /** Whether the live session was opened with `publishCursor`. */
+  /** Bumped the moment a leave starts: batches captured against the old session stop there. */
+  private sessionGeneration = 0;
   private cursorEnabled = false;
   /** The last position published, kept so the renewal can repeat it. */
   private cursor: { readonly path: string; readonly at: number } | undefined;
@@ -618,6 +620,7 @@ export class Session {
    * process is free for the next session.
    */
   async leave(): Promise<void> {
+    this.sessionGeneration += 1;
     await this.mutating(() => this.end());
   }
 
@@ -1056,11 +1059,20 @@ export class Session {
         this.live = false;
         this.wakeWaiters();
         break;
-      case 'documentChanged':
+      case 'documentChanged': {
         this.live = true;
         void this.applyFromRoom(event.path);
-        this.recordDocument(event.path);
+        // Recording reads the replica and renders a hunk for the activity sink. A throw
+        // there is contained and noted as a problem, as applyFromRoom does, and the waiters
+        // are still woken: the change landed even if recording it did not.
+        try {
+          this.recordDocument(event.path);
+        } catch (error: unknown) {
+          this.note(event.path, 'room-error', `recording the change to ${event.path} failed: ${sentence(error)}`);
+          this.wakeWaiters();
+        }
         break;
+      }
       case 'documentsChanged':
         this.live = true;
         void this.seedRoom(event.documents);
@@ -1070,10 +1082,16 @@ export class Session {
         this.pendingListing = true;
         this.wakeWaiters();
         break;
-      case 'peersChanged':
+      case 'peersChanged': {
         this.live = true;
-        this.recordPeers(event.peers);
+        try {
+          this.recordPeers(event.peers);
+        } catch (error: unknown) {
+          this.note(undefined, 'room-error', `recording the room's peers failed: ${sentence(error)}`);
+          this.wakeWaiters();
+        }
         break;
+      }
       case 'presenceChanged':
       case 'hostAttached':
         this.live = true;
@@ -1171,9 +1189,16 @@ export class Session {
 
   /** A host seeds the paths the room is holding and it has no document for (`§13.7`, §5). */
   private async seedRoom(documents: readonly string[]): Promise<void> {
+    // One membership set for the batch: the listing can hold 100k paths, and copying or
+    // scanning it per hold would make a room-wide seed quadratic in the grant size.
+    const granted = new Set(this.grantedPaths());
+    const generation = this.sessionGeneration;
     for (const path of documents) {
+      if (generation !== this.sessionGeneration) {
+        return;
+      }
       try {
-        await this.seedDocument(path);
+        await this.seedDocument(path, true, granted, generation);
       } catch (error: unknown) {
         this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${sentence(error)}`);
       }
@@ -1197,11 +1222,32 @@ export class Session {
    * replica *while* the seed's own folder read is in flight, which no second ask is needed for.
    * `readAndSeed` takes the same look again once the read is over.
    */
-  private async seedDocument(path: string): Promise<void> {
+  private async seedDocument(
+    path: string,
+    fromRoom: boolean,
+    granted?: ReadonlySet<string>,
+    generation?: number,
+  ): Promise<void> {
     const engine = this.requireLive('seeding a document');
     const root = this.root;
     if (root === undefined || engine.has(path)) {
       return;
+    }
+    // A seed the room asked for is gated on the listing, as a read is: the room's hold is a
+    // peer's ask, and a folder file the host's walk never granted is not the room's to pull
+    // in by holding its name. A seed this seat's own tools ask for is not gated here: the
+    // caller is the folder's own agent, and `read` already applies the listing gate itself
+    // before it ever waits for a document.
+    // A batch from a session that has since been left: its listing set and folder are the
+    // old session's, and seeding from them would read the old folder into whatever follows.
+    if (generation !== undefined && generation !== this.sessionGeneration) {
+      return;
+    }
+    if (fromRoom && !(granted ?? new Set(this.grantedPaths())).has(path)) {
+      throw new SessionRefused(
+        'not-granted',
+        `${path} is not in the room's listing, so this host will not seed it from its folder`,
+      );
     }
     const inFlight = this.seeding.get(path);
     if (inFlight !== undefined) {
@@ -1262,7 +1308,7 @@ export class Session {
   private async awaitDocument(path: string): Promise<void> {
     const engine = this.requireLive('waiting for a document');
     if (this.mode === 'host') {
-      await this.seedDocument(path);
+      await this.seedDocument(path, false);
     }
     if (engine.has(path)) {
       return;
@@ -1631,10 +1677,12 @@ export class Session {
   }
 
   /**
-   * Settles every wait a session that is ending was holding. It is the session that is gone and
+   * Settles every wait this session is holding, with the ended report. Used when the session
+   * is left and when the transport's input ends: a `wait_for_change` held to its deadline must
+   * not hold the process past the client that closed stdin. It is the session that is gone and
    * not the room, so the report says nothing about a connection that may come back.
    */
-  private endWaits(): void {
+  endWaits(): void {
     for (const end of [...this.waitEnders]) {
       end();
     }
