@@ -13,9 +13,8 @@ import { ActivityChannel } from '../src/notify.ts';
 import { Session } from '../src/session.ts';
 import type { Activity } from '../src/session.ts';
 import type { JsonRpcNotification } from '../src/jsonrpc.ts';
-import { StubEngine, StubFactory, peer } from './helpers/stub-engine.ts';
+import { StubEngine, StubFactory, peer, INVITE } from './helpers/stub-engine.ts';
 
-const INVITE = `ws://room.example/session?room=room-1&token=tok-1#k=${'a'.repeat(43)}&h=${'b'.repeat(43)}`;
 
 function stub(text = 'one\ntwo\nthree\n'): StubEngine {
   return new StubEngine({

@@ -15,21 +15,12 @@ import { test } from 'node:test';
 
 import { MAX_GRANT_FILE_BYTES } from '../vendor/bridge/index.ts';
 import { enumerateGrant, readGrantedFile, writeGrantedFile } from '../src/grant.ts';
-import { Session, SessionRefused } from '../src/session.ts';
-import type { SessionRefusal } from '../src/session.ts';
-import { StubEngine, StubFactory } from './helpers/stub-engine.ts';
+import { Session } from '../src/session.ts';
+import { StubEngine, StubFactory, INVITE, refused } from './helpers/stub-engine.ts';
 import { put, remove, scratch } from './helpers/scratch.ts';
 import { until } from './helpers/until.ts';
 
-const INVITE = `ws://room.example/session?room=room-1&token=tok-1#k=${'a'.repeat(43)}&h=${'b'.repeat(43)}`;
 
-function refused(code: SessionRefusal): (error: unknown) => boolean {
-  return (error: unknown) => {
-    assert.ok(error instanceof SessionRefused, `expected a refusal, got ${String(error)}`);
-    assert.equal(error.code, code, error.message);
-    return true;
-  };
-}
 
 /** A host whose engine is a stub that already holds the listing the walk produced. */
 async function hostOver(

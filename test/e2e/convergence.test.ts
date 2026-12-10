@@ -16,22 +16,10 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { STEP_MS, Tool } from '../helpers/mcp-tool.ts';
+import { STEP_MS, Tool, roomIdOf, inviteOf } from '../helpers/mcp-tool.ts';
 import { put, scratch } from '../helpers/scratch.ts';
 import { RealSelvaged } from '../helpers/selvaged.ts';
 import { until } from '../helpers/until.ts';
-
-function roomIdOf(hosted: string): string {
-  const match = /^hosting room (\S+) as (\S+),/.exec(hosted);
-  assert.ok(match !== null, `session_host answered something else: ${hosted}`);
-  return match[1] as string;
-}
-
-function inviteOf(hosted: string): string {
-  const match = /^invite: (\S+)/m.exec(hosted);
-  assert.ok(match !== null, `session_host answered no invite URL: ${hosted}`);
-  return match[1] as string;
-}
 
 test('two MCP servers converge on one room through a real selvaged', { timeout: STEP_MS * 2 }, async (t) => {
   const selvaged = await RealSelvaged.start();

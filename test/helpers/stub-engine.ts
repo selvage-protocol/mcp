@@ -21,12 +21,27 @@ import type {
   SessionBase,
   SessionInfo,
 } from '../../vendor/engine/index.ts';
+import { SessionRefused } from '../../src/session.ts';
 import type {
   EngineFactory,
   HostEngineOptions,
   JoinEngineOptions,
   SessionEngine,
+  SessionRefusal,
 } from '../../src/session.ts';
+import assert from 'node:assert/strict';
+
+// A link of the shape §5.1 writes: the page's or the wire's, with both keys in the fragment.
+export const INVITE = `ws://room.example/session?room=room-1&token=tok-1#k=${'a'.repeat(43)}&h=${'b'.repeat(43)}`;
+
+/** An assertion that a rejection is this refusal and no other. */
+export function refused(code: SessionRefusal): (error: unknown) => boolean {
+  return (error: unknown) => {
+    assert.ok(error instanceof SessionRefused, `expected a refusal, got ${String(error)}`);
+    assert.equal(error.code, code, error.message);
+    return true;
+  };
+}
 
 const BASE = sessionBase('ws://stub.invalid');
 if (BASE === undefined) {
