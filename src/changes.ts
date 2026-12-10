@@ -201,3 +201,21 @@ export function positionAt(text: string, offset: number): Position {
   }
   return { line, column: clamped - start + 1 };
 }
+
+/**
+ * Every offset in one text counted through one line index, for a caller that resolves many
+ * offsets in the same text. Building the index costs one scan of the text, as one
+ * `positionAt` call near its end does, and each answer after that is a binary search over the
+ * line starts rather than another scan from the first line. The answers for integer offsets
+ * are `positionAt`'s, offset for offset, the clamp included. Callers pass Yjs absolute
+ * indexes, which are integers: a fractional offset just past a newline would land on
+ * different lines in the two.
+ */
+export function positionIndex(text: string): (offset: number) => Position {
+  const starts = lineStartsOf(text);
+  return (offset: number): Position => {
+    const clamped = Math.max(0, Math.min(offset, text.length));
+    const line = lineAt(starts, clamped);
+    return { line: line + 1, column: clamped - (starts[line] ?? 0) + 1 };
+  };
+}
