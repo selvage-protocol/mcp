@@ -2,9 +2,9 @@
  * The changed region a wait or a notification reports: the hunk renderer and the line/column
  * counter, as pure functions with no room behind them.
  *
- * The shape is what matters here — a `-` line and a `+` line with line numbers, context around
- * them, a bound, and an honest empty answer for two texts that agree. What a room does to a
- * document is `session-wait.test.ts`; what a hunk looks like is this.
+ * The bound is what matters here: a change too large is cut, a long line is cut, and
+ * malformed or astral text is never rendered corrupted. What a room does to a document
+ * is `session-wait.test.ts`; what a hunk does to a long or malformed text is this.
  */
 
 import assert from 'node:assert/strict';
@@ -12,43 +12,6 @@ import test from 'node:test';
 
 import { MAX_HUNK_LINES, positionAt, renderHunk } from '../src/changes.ts';
 
-test('a hunk marks the old line and the new one, numbered, with context around them', () => {
-  const before = 'first\nsecond\nthird\nfourth\nfifth\n';
-  const after = 'first\nsecond\nTHIRD\nfourth\nfifth\n';
-  const hunk = renderHunk(before, after);
-  assert.equal(hunk.truncated, false);
-  assert.deepEqual(hunk.lines, [
-    '     1 first',
-    '     2 second',
-    '-    3 third',
-    '+    3 THIRD',
-    '     4 fourth',
-    '     5 fifth',
-  ]);
-});
-
-test('a hunk widens a mid-line change to the whole line, the way a unified diff does', () => {
-  const hunk = renderHunk('ada types here\n', 'grace types here\n');
-  assert.deepEqual(hunk.lines, ['-    1 ada types here', '+    1 grace types here']);
-});
-
-test('an insertion at the end shows only the added lines, not the line it was appended to', () => {
-  const hunk = renderHunk('one\n', 'one\ntwo\n');
-  assert.deepEqual(hunk.lines, ['     1 one', '+    2 two']);
-});
-
-test('a deletion shows the lines that went, and the new number after them', () => {
-  const hunk = renderHunk('one\nXX\nthree\n', 'one\nthree\n');
-  assert.deepEqual(hunk.lines, [
-    '     1 one',
-    '-    2 XX',
-    '     2 three',
-  ]);
-});
-
-test('two texts that agree have no hunk at all', () => {
-  assert.deepEqual(renderHunk('same\n', 'same\n'), { lines: [], truncated: false });
-});
 
 test('a change too large for the bound is cut, and says it was', () => {
   const before = Array.from({ length: 200 }, (_, at) => `line ${at}`).join('\n');

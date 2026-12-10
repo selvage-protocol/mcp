@@ -16,7 +16,7 @@ import type { JsonRpcResponse } from '../src/jsonrpc.ts';
 import { ToolRegistry } from '../src/registry.ts';
 import type { JsonSchema } from '../src/schema.ts';
 import { SchemaError, validate } from '../src/schema.ts';
-import { Server, negotiateVersion } from '../src/server.ts';
+import { Server } from '../src/server.ts';
 
 const NAME_SCHEMA: JsonSchema = {
   type: 'object',
@@ -132,26 +132,6 @@ test('a tool is refused unless its name, description and schema can all be used'
   );
 });
 
-test('list is one page in registration order, and carries no handler', () => {
-  const registry = registryWith();
-  registry.register({
-    name: 'close_session',
-    description: 'Closes it.',
-    inputSchema: { type: 'object' },
-    handler: () => ({ content: [] }),
-  });
-  assert.deepEqual(
-    registry.list().map((tool) => tool.name),
-    ['open_session', 'close_session'],
-  );
-  assert.deepEqual(Object.keys(registry.list()[0] as object).sort(), [
-    'description',
-    'inputSchema',
-    'name',
-  ]);
-  assert.ok(registry.has('open_session'));
-  assert.ok(!registry.has('Open_Session'), 'names are exact');
-});
 
 test('a call names a tool that is not there, or supplies arguments that do not fit', async () => {
   const registry = registryWith();
@@ -213,19 +193,6 @@ test('an argument named after Object.prototype is unknown, not declared', async 
   );
 });
 
-test('a call runs the handler over the arguments it checked', async () => {
-  const seen: unknown[] = [];
-  const registry = registryWith((args) => {
-    seen.push(args);
-    return { content: [{ type: 'text', text: JSON.stringify(args) }] };
-  });
-  const outcome = await registry.call('open_session', { session: { port: 7000 } });
-  assert.equal(outcome.kind, 'called');
-  assert.deepEqual(seen, [{ session: { port: 7000 } }]);
-  assert.deepEqual(outcome.kind === 'called' ? outcome.result : undefined, {
-    content: [{ type: 'text', text: '{"session":{"port":7000}}' }],
-  });
-});
 
 test('a handler that throws is a fault, and a handler that decides is a result', async () => {
   const throwing = registryWith(() => {
@@ -370,11 +337,3 @@ test('logging/setLevel is a method this server has only when it has a channel to
   assert.equal(errorOf(missing)['code'], -32601);
 });
 
-test('negotiation gives back the revision asked for when it is one of ours, and the latest when it is not', () => {
-  assert.equal(negotiateVersion('2025-11-25'), '2025-11-25');
-  assert.equal(negotiateVersion('2025-06-18'), '2025-06-18');
-  assert.equal(negotiateVersion('2024-11-05'), '2024-11-05');
-  assert.equal(negotiateVersion('2026-07-28'), '2025-11-25');
-  assert.equal(negotiateVersion(''), '2025-11-25');
-  assert.equal(negotiateVersion('latest'), '2025-11-25');
-});

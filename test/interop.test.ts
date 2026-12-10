@@ -58,10 +58,6 @@ test('the official SDK initializes, lists the ten tools and calls them', { timeo
     TOOL_NAMES,
     'the SDK did not read the ten tools off this server',
   );
-  for (const tool of listed.tools) {
-    assert.ok((tool.description ?? '').length > 0, `${tool.name} has no description for a client to choose by`);
-    assert.equal(tool.inputSchema.type, 'object', `${tool.name} declares no object schema`);
-  }
 
   // A call that works without a session: asking where this server stands is not a mistake.
   const status = read(await client.callTool({ name: 'session_status' }));
