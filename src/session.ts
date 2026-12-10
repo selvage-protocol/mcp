@@ -1056,11 +1056,19 @@ export class Session {
         this.live = false;
         this.wakeWaiters();
         break;
-      case 'documentChanged':
+      case 'documentChanged': {
         this.live = true;
         void this.applyFromRoom(event.path);
-        this.recordDocument(event.path);
+        // Recording reads the replica and renders a hunk for the activity sink. A throw
+        // here would propagate out of the engine's emit, inside its socket handler, and
+        // end the process: record it as a problem and carry on, as applyFromRoom does.
+        try {
+          this.recordDocument(event.path);
+        } catch (error: unknown) {
+          this.note(event.path, 'room-error', `recording the change to ${event.path} failed: ${sentence(error)}`);
+        }
         break;
+      }
       case 'documentsChanged':
         this.live = true;
         void this.seedRoom(event.documents);
@@ -1070,10 +1078,15 @@ export class Session {
         this.pendingListing = true;
         this.wakeWaiters();
         break;
-      case 'peersChanged':
+      case 'peersChanged': {
         this.live = true;
-        this.recordPeers(event.peers);
+        try {
+          this.recordPeers(event.peers);
+        } catch (error: unknown) {
+          this.note(undefined, 'room-error', `recording the room's peers failed: ${sentence(error)}`);
+        }
         break;
+      }
       case 'presenceChanged':
       case 'hostAttached':
         this.live = true;
@@ -1173,7 +1186,7 @@ export class Session {
   private async seedRoom(documents: readonly string[]): Promise<void> {
     for (const path of documents) {
       try {
-        await this.seedDocument(path);
+        await this.seedDocument(path, true);
       } catch (error: unknown) {
         this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${sentence(error)}`);
       }
@@ -1197,11 +1210,22 @@ export class Session {
    * replica *while* the seed's own folder read is in flight, which no second ask is needed for.
    * `readAndSeed` takes the same look again once the read is over.
    */
-  private async seedDocument(path: string): Promise<void> {
+  private async seedDocument(path: string, fromRoom: boolean): Promise<void> {
     const engine = this.requireLive('seeding a document');
     const root = this.root;
     if (root === undefined || engine.has(path)) {
       return;
+    }
+    // A seed the room asked for is gated on the listing, as a read is: the room's hold is a
+    // peer's ask, and a folder file the host's walk never granted is not the room's to pull
+    // in by holding its name. A seed this seat's own tools ask for is not gated here: the
+    // caller is the folder's own agent, and `read` already applies the listing gate itself
+    // before it ever waits for a document.
+    if (fromRoom && !this.grantedPaths().includes(path)) {
+      throw new SessionRefused(
+        'not-granted',
+        `${path} is not in the room's listing, so this host will not seed it from its folder`,
+      );
     }
     const inFlight = this.seeding.get(path);
     if (inFlight !== undefined) {
@@ -1262,7 +1286,7 @@ export class Session {
   private async awaitDocument(path: string): Promise<void> {
     const engine = this.requireLive('waiting for a document');
     if (this.mode === 'host') {
-      await this.seedDocument(path);
+      await this.seedDocument(path, false);
     }
     if (engine.has(path)) {
       return;
@@ -1639,6 +1663,16 @@ export class Session {
       end();
     }
     this.waitEnders.clear();
+  }
+
+  /**
+   * Settles every held wait without leaving the room: what the transport calls when its
+   * input ends, so a `wait_for_change` held to its deadline does not hold the process
+   * past the client that closed stdin. The waits answer with the ended report, exactly
+   * as a wait settled by {@link leave} does.
+   */
+  settleWaits(): void {
+    this.endWaits();
   }
 
   /** The report a wait gets when the session it was watching is left: nothing, and no deadline. */

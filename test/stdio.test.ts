@@ -320,6 +320,18 @@ test('end of input on a live session leaves it, and the process follows its clie
   assert.equal(assertMessagesOnly(server.rawStdout()).length, 2);
 });
 
+test('end of input settles a held wait instead of holding the exit for its deadline', async (t) => {
+  const { server } = await hostedServer(t);
+  // A wait held to the longest deadline the tool allows. Closing stdin must settle it:
+  // the answered wait is drained, the session is left, and the process exits in seconds
+  // rather than at the deadline.
+  server.send(call(3, 'wait_for_change', { timeout_ms: 300_000 }));
+  const exit = await server.close();
+  assert.deepEqual(exit, { code: 0, signal: null }, server.report());
+  const messages = assertMessagesOnly(server.rawStdout());
+  assert.equal(messages.length, 3, server.report());
+});
+
 test('a session with notifications tells its client about a room change, in protocol framing only', async (t) => {
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {
     env: { ...process.env, SELVAGE_TEST_ENGINE_ANNOUNCE: 'room.txt' },

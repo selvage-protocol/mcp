@@ -157,6 +157,7 @@ try {
     output: process.stdout,
     diagnostic,
     onWriter: (write) => activity.attach(write),
+    onClosed: () => session.settleWaits(),
   });
   diagnostic('stdin closed; stopping');
 } catch (error: unknown) {

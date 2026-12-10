@@ -510,7 +510,13 @@ export class PeerEngine implements Engine {
 
   private emit(event: EngineEvent): void {
     for (const listener of this.listeners) {
-      listener(event);
+      // As in the relay's emit: an observer that throws must not stop the frame path
+      // that called this one, or surface as an unhandled rejection.
+      try {
+        listener(event);
+      } catch {
+        // The observer failed; the session carries on without it.
+      }
     }
   }
 }

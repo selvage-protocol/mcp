@@ -223,6 +223,18 @@ test('a host answers a hold from its own folder, and a read goes through the sha
     assert.equal(problems[0]?.cause, 'not-granted');
     assert.deepEqual(engine.calls.filter((call) => call.includes('outside.txt')), []);
 
+    // A file that arrived in the folder after the walk is in the folder but not in the
+    // listing: the room holding its name does not pull it in, exactly as a read of it is
+    // refused, and nothing from it is published.
+    await put(root, 'late.txt', 'late text\n');
+    engine.emit({ type: 'documentsChanged', documents: ['late.txt'] });
+    const lateProblems = await until(
+      'the unlisted seed refusal to be recorded',
+      () => session.status().problems,
+      (rows) => rows.some((row) => row.path === 'late.txt'),
+    );
+    assert.equal(lateProblems.find((row) => row.path === 'late.txt')?.cause, 'not-granted');
+    assert.deepEqual(engine.calls.filter((call) => call.includes('late.txt')), []);
     // A read of a listed path answers with the room's text, which the host itself seeded.
     const read = await session.read('a.txt');
     assert.equal(read.text, 'from the folder\n');

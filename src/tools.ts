@@ -21,6 +21,8 @@ import { SessionRefused } from './session.ts';
 import type { Participant, PathChange, Session, SessionRefusal, SessionStatus, WaitReport } from './session.ts';
 import type { CallToolResult, ToolDefinition } from './registry.ts';
 import type { JsonSchema } from './schema.ts';
+import { MAX_DISPLAY_NAME_UNITS } from '../vendor/engine/envelope.ts';
+import { MAX_GRANT_PATHS } from '../vendor/bridge/grant.ts';
 
 /** What a host's server address falls back to when the tool argument is absent. */
 export const SERVER_URL_VARIABLE = 'SELVAGE_SERVER_URL';
@@ -137,6 +139,26 @@ function optionalInteger(args: Readonly<Record<string, unknown>>, name: string):
 
 function displayName(args: Readonly<Record<string, unknown>>, env: Environment): string {
   return optionalText(args, 'display_name') ?? env[DISPLAY_NAME_VARIABLE] ?? DEFAULT_DISPLAY_NAME;
+}
+
+/**
+ * Why a display name cannot be sent, or `undefined` when it can. `PROTOCOL.md` §5 bounds a name
+ * at 32 UTF-16 code units, non-blank and free of control characters, and a server refuses one
+ * past that with `bad_params` and a close: checking here answers the caller in its own terms
+ * before anything opens, instead of surfacing as a failed host or join. The length is the
+ * JavaScript string length, which is the UTF-16 unit count the section counts in.
+ */
+function displayNameProblem(name: string): string | undefined {
+  if (name.trim() === '') {
+    return '"display_name" is blank: a seat\'s name cannot be empty';
+  }
+  if (name.length > MAX_DISPLAY_NAME_UNITS) {
+    return `"display_name" is ${name.length} UTF-16 code units, over the ${MAX_DISPLAY_NAME_UNITS} a seat's name may carry: choose a shorter one`;
+  }
+  if (/[\u0000-\u001F\u007F-\u009F]/.test(name)) {
+    return '"display_name" contains a control character: choose a name without one';
+  }
+  return undefined;
 }
 
 /**
@@ -270,10 +292,15 @@ function hostTool(session: Session, env: Environment): ToolDefinition {
             `hosting needs the server's address: pass "server_url" or set the ${SERVER_URL_VARIABLE} variable`,
           );
         }
+        const name = displayName(args, env);
+        const nameProblem = displayNameProblem(name);
+        if (nameProblem !== undefined) {
+          return failure(nameProblem);
+        }
         const hosted = await session.host({
           root: folder,
           serverUrl,
-          displayName: displayName(args, env),
+          displayName: name,
           publishCursor: publishCursor(args, env),
           notifyChanges: notifyChanges(args, env),
         });
@@ -317,9 +344,14 @@ function joinTool(session: Session, env: Environment): ToolDefinition {
     ),
     async handler(args) {
       return await guarded(async () => {
+        const name = displayName(args, env);
+        const nameProblem = displayNameProblem(name);
+        if (nameProblem !== undefined) {
+          return failure(nameProblem);
+        }
         const joined = await session.join({
           invite: argText(args, 'invite'),
-          displayName: displayName(args, env),
+          displayName: name,
           publishCursor: publishCursor(args, env),
           notifyChanges: notifyChanges(args, env),
         });
@@ -413,7 +445,7 @@ function listPaths(session: Session, args: Readonly<Record<string, unknown>>): C
     return answer(
       prefix === ''
         ? 'the room granted no paths'
-        : `no granted path starts with ${JSON.stringify(prefix)}`,
+        : `no granted path starts with ${shownLine(prefix)}`,
     );
   }
   const shown = matching.slice(0, limit);
@@ -720,7 +752,13 @@ function waitTool(session: Session): ToolDefinition {
         if (timeoutMs > MAX_WAIT_MS) {
           return failure(`"timeout_ms" is above the ${MAX_WAIT_MS} ms this tool waits at most`);
         }
-        const report = await session.waitForChange({ paths: watchPaths(args), timeoutMs });
+        const paths = watchPaths(args);
+        if (paths !== undefined && paths.length > MAX_GRANT_PATHS) {
+          return failure(
+            `"paths" names ${paths.length} paths, above the ${MAX_GRANT_PATHS} paths a grant can hold`,
+          );
+        }
+        const report = await session.waitForChange({ paths, timeoutMs });
         return answer(renderWait(report));
       });
     },
