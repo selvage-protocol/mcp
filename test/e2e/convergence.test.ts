@@ -115,15 +115,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
 });
 
 /**
- * A host's own first read of a shared path, with a guest in the room. The read takes a hold, and
- * the room answering that it now holds the path is the event that seeds it — while the read itself
- * is seeding the same path from the folder. Both insert the whole file unless one seed is
- * remembered as in flight, and the room then holds the file's text twice. Nothing here edits
- * anything: the doubling was observed in a live session before any edit succeeded, and the first
- * edit refused was refused because the document already held its text twice.
- */
-
-/**
  * The other shape that asks for one document twice: a **guest** reading a path the room has not
  * delivered, with the host reading it too. A guest's read is a hold, and a hold on a path nothing
  * has arrived for is what makes the host seed it — so the guest's ask and the host's own ask are
@@ -280,11 +271,4 @@ test('a guest that joins after the host seeded a path is answered from the room'
   assert.equal(inRoom.split(body).length - 1, 1, `the room holds the text ${inRoom.split(body).length - 1} times`);
   assert.equal(await readFile(join(hostFolder, 'one.txt'), 'utf8'), body, "the host's folder holds something else");
 });
-
-/**
- * What the option is for: a person in the room can see where the agent is working. The host asks
- * for a cursor through the variable — the configuration a client writes down — and reads a shared
- * file; the guest, which never asked for one, sees the host's seat publish a cursor and its own
- * seat still without one.
- */
 

@@ -265,6 +265,26 @@ test('stdout carries nothing but protocol messages, and a diagnostic goes to std
   await server.close();
 });
 
+test('console methods in the child reach stderr, never the protocol stream', async (t) => {
+  // The guard `main.ts` installs at startup is the only thing between a stray `console.log`
+  // anywhere in the process (a library's, say) and a corrupted stdout. The probe in
+  // `helpers/live-engine.ts` calls the stdout-reaching methods after the guard ran, in this
+  // real child, so removing the guard call turns this red where a direct unit of the guard
+  // would still pass.
+  const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {
+    env: { ...process.env, SELVAGE_TEST_CONSOLE_PROBE: '1' },
+  });
+  t.after(() => server.stop());
+  server.send(initialize(1, '2025-11-25'));
+  await server.nextResult(1, 'the initialize result');
+  await server.waitForDiagnostic('probe-log', 'the probe log line');
+  await server.waitForDiagnostic('probe-info', 'the probe info line');
+  await server.waitForDiagnostic('probe-debug', 'the probe debug line');
+  const messages = assertMessagesOnly(server.rawStdout());
+  assert.equal(messages.length, 1, server.report());
+  await server.close();
+});
+
 test('end of input on a live session leaves it, and the process follows its client out', async (t) => {
   // The engine's socket is not `unref`ed, so a process that holds a session and never leaves it
   // outlives the client that closed stdin. `helpers/live-engine.ts` gives this child a room whose

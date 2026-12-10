@@ -16,7 +16,7 @@ import { encodeKey } from '../vendor/engine/index.ts';
 import type { CallToolResult, ToolDefinition } from '../src/registry.ts';
 import { Session } from '../src/session.ts';
 import type { SessionOptions } from '../src/session.ts';
-import { createSessionTools } from '../src/tools.ts';
+import { createSessionTools, MAX_WAIT_MS } from '../src/tools.ts';
 import { StubEngine, StubFactory, peer } from './helpers/stub-engine.ts';
 import { TMP, put, remove, scratch } from './helpers/scratch.ts';
 
@@ -198,6 +198,15 @@ test('a failed join reads back without the invite or its key in it', async () =>
   assert.ok(!refused.includes(INVITE), `the invite is a credential: ${refused}`);
   assert.ok(!refused.includes('a'.repeat(43)), `the key must not survive a refusal: ${refused}`);
   assert.match(refused, /\[invite\]/);
+});
+
+test('wait_for_change refuses a deadline above its cap and one that is not a count', async () => {
+  const benchmark = bench({ engine: new StubEngine({ role: 'guest', listing: [] }) });
+  await call(benchmark, 'session_join', { invite: INVITE });
+  const over = failed(await call(benchmark, 'wait_for_change', { timeout_ms: MAX_WAIT_MS + 1 }));
+  assert.match(over, /waits at most/);
+  const zero = failed(await call(benchmark, 'wait_for_change', { timeout_ms: 0 }));
+  assert.match(zero, /at least 1/);
 });
 
 test('every tool that needs a session refuses without one, as a readable error result', async () => {
@@ -486,6 +495,25 @@ async function joinedAndRead(
   await call(benchmark, 'read_file', { path: 'a.txt' });
   return benchmark;
 }
+
+test('session_host carries the cursor choice to the session too', async () => {
+  const root = await scratch('tools-cursor-host');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    const benchmark = bench();
+    await call(benchmark, 'session_host', {
+      folder: root,
+      server_url: 'ws://room.example',
+      publish_cursor: true,
+    });
+    // The stub's room is whatever the test says it is; the walk's listing is the session's own.
+    benchmark.engine.listing = ['a.txt'];
+    await call(benchmark, 'read_file', { path: 'a.txt' });
+    assert.deepEqual(publishes(benchmark.engine), ['setSelection a.txt 0..0']);
+  } finally {
+    await remove(root);
+  }
+});
 
 test('the cursor is published only when the argument or the variable asks for it', async () => {
   assert.deepEqual(

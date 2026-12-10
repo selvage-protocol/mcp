@@ -33,7 +33,7 @@ function read(result: unknown): { readonly text: string; readonly isError: boole
   return { text, isError: shape.isError === true };
 }
 
-test('the official SDK initializes, lists the ten tools and calls them', { timeout: 30_000 }, async (t) => {
+test('the official SDK initializes, lists tools and calls them', { timeout: 30_000 }, async (t) => {
   const cwd = await scratch('interop');
   const transport = new StdioClientTransport({
     command: process.execPath,
