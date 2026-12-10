@@ -1186,9 +1186,12 @@ export class Session {
 
   /** A host seeds the paths the room is holding and it has no document for (`§13.7`, §5). */
   private async seedRoom(documents: readonly string[]): Promise<void> {
+    // One membership set for the batch: the listing can hold 100k paths, and copying or
+    // scanning it per hold would make a room-wide seed quadratic in the grant size.
+    const granted = new Set(this.grantedPaths());
     for (const path of documents) {
       try {
-        await this.seedDocument(path, true);
+        await this.seedDocument(path, true, granted);
       } catch (error: unknown) {
         this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${sentence(error)}`);
       }
@@ -1212,7 +1215,11 @@ export class Session {
    * replica *while* the seed's own folder read is in flight, which no second ask is needed for.
    * `readAndSeed` takes the same look again once the read is over.
    */
-  private async seedDocument(path: string, fromRoom: boolean): Promise<void> {
+  private async seedDocument(
+    path: string,
+    fromRoom: boolean,
+    granted?: ReadonlySet<string>,
+  ): Promise<void> {
     const engine = this.requireLive('seeding a document');
     const root = this.root;
     if (root === undefined || engine.has(path)) {
@@ -1223,7 +1230,7 @@ export class Session {
     // in by holding its name. A seed this seat's own tools ask for is not gated here: the
     // caller is the folder's own agent, and `read` already applies the listing gate itself
     // before it ever waits for a document.
-    if (fromRoom && !this.grantedPaths().includes(path)) {
+    if (fromRoom && !(granted ?? new Set(this.grantedPaths())).has(path)) {
       throw new SessionRefused(
         'not-granted',
         `${path} is not in the room's listing, so this host will not seed it from its folder`,
