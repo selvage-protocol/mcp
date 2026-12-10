@@ -39,8 +39,24 @@ const stuck = process.env['SELVAGE_TEST_ENGINE_STUCK'] === '1';
 // first is the document arriving, the second a hunk against it.
 const announce = process.env['SELVAGE_TEST_ENGINE_ANNOUNCE'];
 
+// A probe for the console guard `main.ts` installs: once the entry point has evaluated, call
+// the console methods that reach stdout by default and show where they land. The timer is what
+// puts the calls after the guard ran, since this preload evaluates before it.
+
 const engine = new StubEngine({ role: 'host', invite: INVITE, listing: [] });
 const held = setInterval(() => undefined, 1_000);
+if (process.env['SELVAGE_TEST_CONSOLE_PROBE'] === '1') {
+  const originalLog = console.log;
+  const probe = setInterval(() => {
+    if (console.log === originalLog) return;
+    clearInterval(probe);
+    console.log('probe-log');
+    console.info('probe-info');
+    console.debug('probe-debug');
+    // This child hosts nothing, so the held timer below would pin it open after stdin closes.
+    clearInterval(held);
+  }, 10);
+}
 let announcing: NodeJS.Timeout[] = [];
 const disconnect = engine.disconnect.bind(engine);
 engine.disconnect = async (): Promise<void> => {

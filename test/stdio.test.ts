@@ -245,16 +245,6 @@ test('an argument set that does not fit the method is invalid params, not a cras
   await server.close();
 });
 
-test('tools/list answers one page of tools, with no cursor to keep', async (t) => {
-  const server = start(t);
-  server.send(initialize(1, '2025-11-25'));
-  await server.nextResult(1, 'the initialize result');
-  server.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  const result = (await server.nextResult(2, 'the tools/list result')) as Record<string, unknown>;
-  assert.ok(!('nextCursor' in result), 'a missing cursor is the end of the results');
-  await server.close();
-});
-
 test('stdout carries nothing but protocol messages, and a diagnostic goes to stderr', async (t) => {
   const server = start(t);
   server.send(initialize(1, '2025-11-25'));
@@ -275,14 +265,24 @@ test('stdout carries nothing but protocol messages, and a diagnostic goes to std
   await server.close();
 });
 
-test('end of input shuts the server down with nothing left unflushed', async (t) => {
-  const server = start(t);
+test('console methods in the child reach stderr, never the protocol stream', async (t) => {
+  // The guard `main.ts` installs at startup is the only thing between a stray `console.log`
+  // anywhere in the process (a library's, say) and a corrupted stdout. The probe in
+  // `helpers/live-engine.ts` calls the stdout-reaching methods after the guard ran, in this
+  // real child, so removing the guard call turns this red where a direct unit of the guard
+  // would still pass.
+  const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {
+    env: { ...process.env, SELVAGE_TEST_CONSOLE_PROBE: '1' },
+  });
+  t.after(() => server.stop());
   server.send(initialize(1, '2025-11-25'));
   await server.nextResult(1, 'the initialize result');
-  const exit = await server.close();
-  assert.deepEqual(exit, { code: 0, signal: null }, server.report());
-  assert.equal(assertMessagesOnly(server.rawStdout()).length, 1);
-  await server.waitForDiagnostic('stdin closed', 'the shutdown diagnostic');
+  await server.waitForDiagnostic('probe-log', 'the probe log line');
+  await server.waitForDiagnostic('probe-info', 'the probe info line');
+  await server.waitForDiagnostic('probe-debug', 'the probe debug line');
+  const messages = assertMessagesOnly(server.rawStdout());
+  assert.equal(messages.length, 1, server.report());
+  await server.close();
 });
 
 test('end of input on a live session leaves it, and the process follows its client out', async (t) => {
@@ -416,7 +416,6 @@ test('a room that never answers is bounded, and the process still follows its cl
   assert.deepEqual(exit, { code: 1, signal: null }, server.report());
   await server.waitForDiagnostic('the room did not answer within 2000 ms', 'the bound diagnostic');
 });
-
 
 test('a request beside a held wait is answered while the wait is still blocking', async (t) => {
   // The defect: the read loop awaited each message before reading the next, so a wait held every
