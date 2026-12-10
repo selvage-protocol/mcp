@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { STEP_MS, Tool } from '../helpers/mcp-tool.ts';
+import { STEP_MS, Tool, roomIdOf, inviteOf } from '../helpers/mcp-tool.ts';
 import { put, scratch } from '../helpers/scratch.ts';
 import { RealSelvaged } from '../helpers/selvaged.ts';
 import { until } from '../helpers/until.ts';
@@ -43,20 +43,6 @@ const BEFORE = [
 /** The line the person typed, and the reply the host writes back under it. */
 const PERSON = 'hello, how are you :3';
 const REPLY = 'Doing well. Your line reached me as a diff hunk on line 13, …';
-
-function roomIdOf(hosted: string): string {
-  const match = /^hosting room (\S+) as (\S+),/.exec(hosted);
-  assert.ok(match !== null, `session_host answered something else: ${hosted}`);
-  return match[1] as string;
-}
-
-function inviteOf(hosted: string): string {
-  // The invite line carries a sentence after the URL, so the URL is read off the line and not
-  // off the whole of it: an anchored match found nothing and refused a setup that had worked.
-  const match = /^invite: (\S+)/m.exec(hosted);
-  assert.ok(match !== null, `session_host answered no invite URL: ${hosted}`);
-  return match[1] as string;
-}
 
 /** How many times `needle` appears in `hay`. */
 function copies(hay: string, needle: string): number {

@@ -17,25 +17,13 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { STEP_MS, Tool } from '../helpers/mcp-tool.ts';
+import { STEP_MS, Tool, roomIdOf, inviteOf } from '../helpers/mcp-tool.ts';
 import { put, scratch } from '../helpers/scratch.ts';
 import { RealSelvaged } from '../helpers/selvaged.ts';
 import { until } from '../helpers/until.ts';
 
 /** The wait's own deadline; the edit must beat it by a wide margin for this to be a proof. */
 const WAIT_MS = 20_000;
-
-function roomIdOf(hosted: string): string {
-  const match = /^hosting room (\S+) as (\S+),/.exec(hosted);
-  assert.ok(match !== null, `session_host answered something else: ${hosted}`);
-  return match[1] as string;
-}
-
-function inviteOf(hosted: string): string {
-  const match = /^invite: (\S+)/m.exec(hosted);
-  assert.ok(match !== null, `session_host answered no invite URL: ${hosted}`);
-  return match[1] as string;
-}
 
 test('one seat waits and another edits: the wait returns the hunk, not its deadline', { timeout: WAIT_MS * 3 }, async (t) => {
   const selvaged = await RealSelvaged.start();

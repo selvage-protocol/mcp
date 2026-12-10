@@ -10,22 +10,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { Session, SessionRefused } from '../src/session.ts';
-import type { SessionRefusal } from '../src/session.ts';
-import { StubEngine, StubFactory, peer } from './helpers/stub-engine.ts';
+import { StubEngine, StubFactory, peer, INVITE, refused } from './helpers/stub-engine.ts';
 import { put, remove, scratch } from './helpers/scratch.ts';
 import { until } from './helpers/until.ts';
 
-/** A link of the shape §5.1 writes: the page's or the wire's, with both keys in the fragment. */
-const INVITE = `ws://room.example/session?room=room-1&token=tok-1#k=${'a'.repeat(43)}&h=${'b'.repeat(43)}`;
 
-/** An assertion that a rejection is this refusal and no other. */
-function refused(code: SessionRefusal): (error: unknown) => boolean {
-  return (error: unknown) => {
-    assert.ok(error instanceof SessionRefused, `expected a refusal, got ${String(error)}`);
-    assert.equal(error.code, code, error.message);
-    return true;
-  };
-}
 
 test('a session with no room refuses every question and every act', async () => {
   const session = new Session({ engines: new StubFactory() });

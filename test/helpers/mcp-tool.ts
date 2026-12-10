@@ -10,6 +10,23 @@ import type { TestContext } from 'node:test';
 import { StdioServer } from './stdio-client.ts';
 import type { SpawnOptions } from './stdio-client.ts';
 
+// The invite line carries a sentence after the URL, so the URL is read off the line and not
+// off the whole of it: an anchored match found nothing and refused a setup that had worked.
+
+/** The room id a `session_host` answer names. */
+export function roomIdOf(hosted: string): string {
+  const match = /^hosting room (\S+) as (\S+),/.exec(hosted);
+  assert.ok(match !== null, `session_host answered something else: ${hosted}`);
+  return match[1] as string;
+}
+
+/** The invite URL a `session_host` answer carries. */
+export function inviteOf(hosted: string): string {
+  const match = /^invite: (\S+)/m.exec(hosted);
+  assert.ok(match !== null, `session_host answered no invite URL: ${hosted}`);
+  return match[1] as string;
+}
+
 /** The deadline one call gets unless the caller names its own. */
 export const STEP_MS = 20_000;
 
