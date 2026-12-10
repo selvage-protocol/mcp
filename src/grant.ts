@@ -39,26 +39,6 @@ import type {
   WalkEntry,
 } from '../vendor/bridge/index.ts';
 
-/**
- * The room's grant as a client reports it: the listing itself, whole and in the room's order,
- * and — only when there are any — the paths in it that the grant's own rules would never publish.
- *
- * `PROTOCOL.md` §6.3 has a receiver replace its view of the grant with `paths` and never merge or
- * trim it, so the listing is handed on as the room holds it. What a receiver does with a
- * listed path is its own decision, and §12 leaves every path on the wire unvalidated: `..`, an
- * absolute name and `.git/config` are all names a room's listing will carry if the connection that
- * sent it puts them there. A guest turns the listing into real files, and a
- * `.git/` materialised there is a repository every git-aware tool in the editor then runs `git` in,
- * with whatever `core.fsmonitor` the room wrote into its config. `unsafe` is what the mirror refuses
- * to put on disk: the same rule `isGrantedPath` holds a host's own enumeration to, so a conforming
- * host's listing never has one and the member is absent for it.
- */
-export function grantReport(
-  paths: readonly string[],
-): { kind: 'grant'; paths: readonly string[]; unsafe?: string[] } {
-  const unsafe = paths.filter((path) => !isGrantedPath(path));
-  return unsafe.length === 0 ? { kind: 'grant', paths } : { kind: 'grant', paths, unsafe };
-}
 
 /**
  * Which bound stopped a walk: §13.3's two, or the work it pays for. A budget cut is the walk's
