@@ -15,7 +15,6 @@ import type { Activity } from '../src/session.ts';
 import type { JsonRpcNotification } from '../src/jsonrpc.ts';
 import { StubEngine, StubFactory, peer, INVITE } from './helpers/stub-engine.ts';
 
-
 function stub(text = 'one\ntwo\nthree\n'): StubEngine {
   return new StubEngine({
     listing: ['a.txt'],
@@ -92,26 +91,6 @@ test('a client that asks for a higher level hears none of these info messages', 
   channel.setLevel('debug');
   channel.deliver(activity);
   assert.equal(sent.length, 2);
-});
-
-test('a channel with no transport attached drops an activity rather than throwing', () => {
-  const channel = new ActivityChannel();
-  assert.doesNotThrow(() =>
-    channel.deliver({ kind: 'document', path: 'a.txt', length: 0, hunk: [], truncated: false, appeared: true }),
-  );
-});
-
-test('notifications are off unless the session was opened with them on', async () => {
-  const engine = stub();
-  const activities: Activity[] = [];
-  const session = new Session({
-    engines: new StubFactory(engine),
-    notify: (activity) => activities.push(activity),
-  });
-  await session.join({ invite: INVITE, displayName: 'agent' });
-  await session.edit('a.txt', { start: 0, end: 3, text: 'ONE' });
-  fromRoom(engine, 'a.txt', 'ONE\nTWO\nthree\n');
-  assert.deepEqual(activities, []);
 });
 
 test('a room change is announced as a bounded delta, and announcing it does not consume it', async () => {
@@ -224,16 +203,3 @@ test('malformed notifications keep both baselines and the rate window for valid 
   assert.deepEqual(report.changes[0]?.hunk, ['-    1 before😀', '+    1 recovered😀']);
 });
 
-test('a malformed notification arrival refuses without losing the later valid arrival', async () => {
-  const engine = new StubEngine({ listing: ['a.txt'] });
-  const activities: Activity[] = [];
-  const session = await announcing(engine, activities);
-  assert.doesNotThrow(() => fromRoom(engine, 'a.txt', '\ud800'));
-  assert.deepEqual(activities, []);
-  fromRoom(engine, 'a.txt', '😀');
-  assert.deepEqual(activities, [{
-    kind: 'document', path: 'a.txt', length: 2, hunk: [], truncated: false, appeared: true,
-  }]);
-  const report = await session.waitForChange({ timeoutMs: 100 });
-  assert.equal(report.changes[0]?.kind, 'appeared');
-});

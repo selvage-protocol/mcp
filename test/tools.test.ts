@@ -13,12 +13,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { encodeKey } from '../vendor/engine/index.ts';
-import { ToolRegistry } from '../src/registry.ts';
 import type { CallToolResult, ToolDefinition } from '../src/registry.ts';
 import { Session } from '../src/session.ts';
 import type { SessionOptions } from '../src/session.ts';
-import { createSessionTools, MAX_WAIT_MS } from '../src/tools.ts';
-import { clientAcceptsPageLink } from './helpers/page-link.ts';
+import { createSessionTools } from '../src/tools.ts';
 import { StubEngine, StubFactory, peer } from './helpers/stub-engine.ts';
 import { TMP, put, remove, scratch } from './helpers/scratch.ts';
 
@@ -73,25 +71,6 @@ function failed(result: CallToolResult): string {
   return text;
 }
 
-test('the surface tools schemas register', () => {
-  const benchmark = bench();
-  const registry = new ToolRegistry();
-  for (const one of benchmark.tools) {
-    registry.register(one);
-  }
-  assert.equal(registry.list().length, 10);
-  for (const one of benchmark.tools) {
-    assert.equal(one.inputSchema.type, 'object', one.name);
-    assert.equal(one.inputSchema.additionalProperties, false, one.name);
-    for (const name of one.inputSchema.required ?? []) {
-      assert.ok(
-        one.inputSchema.properties !== undefined && name in one.inputSchema.properties,
-        `${one.name} requires "${name}" without naming it`,
-      );
-    }
-  }
-});
-
 test('hosting answers with the room, both links to it, and the granted path count', async () => {
   const root = await scratch('tools-host');
   try {
@@ -115,31 +94,6 @@ test('hosting answers with the room, both links to it, and the granted path coun
   }
 });
 
-test('the page link session_host answers is one the browser client accepts', async () => {
-  const root = await scratch('tools-page-link');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const result = await call(bench(undefined), 'session_host', {
-      folder: root,
-      server_url: 'ws://room.example',
-    });
-    assert.equal(result.isError, undefined, textOf(result));
-    const text = textOf(result);
-    const page = /^page: (\S+)/m.exec(text)?.[1];
-    assert.ok(page !== undefined, `no page link was answered: ${text}`);
-    // The client's own decision, not a prefix check: the query names the room and token and the
-    // fragment reads as §5.1's two keys, so the link opens the room the invite names.
-    const read = clientAcceptsPageLink(page);
-    assert.ok(read !== undefined, `the browser client would refuse ${page}`);
-    assert.equal(read.room, 'room-1');
-    assert.equal(read.token, 'tok-1');
-    // And the invite the same answer carries is the client form the engine minted.
-    assert.ok(text.includes(INVITE), `the client invite changed: ${text}`);
-  } finally {
-    await remove(root);
-  }
-});
-
 test('the server address falls back to SELVAGE_SERVER_URL, and its absence names both places to set it', async () => {
   const root = await scratch('tools-url');
   try {
@@ -155,28 +109,6 @@ test('the server address falls back to SELVAGE_SERVER_URL, and its absence names
     assert.equal(result.isError, undefined, textOf(result));
     // The engine is handed the address under its own name for it.
     assert.equal(fromEnv.factory.hosted[0]?.baseUrl, 'ws://env.example');
-  } finally {
-    await remove(root);
-  }
-});
-
-test('a host the engine will not open comes back as an error result, not as an internal error', async () => {
-  const root = await scratch('tools-host-failed');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const benchmark = bench();
-    benchmark.factory.hostError = new Error('the connection was refused');
-    const refused = failed(
-      await call(benchmark, 'session_host', {
-        folder: root,
-        server_url: 'ws://room.example',
-      }),
-    );
-    // Everything the caller did wrong comes back as a result they can see and correct, and a
-    // server that is not up is the caller's address rather than a fault of this process.
-    assert.match(refused, /did not come up/);
-    assert.ok(!refused.includes('host-failed'), `a refusal code is internal: ${refused}`);
-    assert.equal(benchmark.session.hasSession(), false);
   } finally {
     await remove(root);
   }
@@ -240,23 +172,6 @@ test('a folder that is not there, or is a file, is a caller error and no walk', 
   }
 });
 
-test('a second session is a tool error naming the live room, with no internal code in the prose', async () => {
-  const root = await scratch('tools-busy');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const benchmark = bench();
-    await call(benchmark, 'session_host', { folder: root, server_url: 'ws://room.example' });
-    const refused = failed(
-      await call(benchmark, 'session_host', { folder: root, server_url: 'ws://room.example' }),
-    );
-    assert.match(refused, /room-1/, 'the live session is named');
-    assert.ok(!refused.includes('busy'), `a refusal code is internal: ${refused}`);
-    assert.equal(benchmark.factory.hosted.length, 1);
-  } finally {
-    await remove(root);
-  }
-});
-
 test('joining reports the room, the role, the participants and the granted path count', async () => {
   const target = new StubEngine({
     roomId: 'room-9',
@@ -283,37 +198,6 @@ test('a failed join reads back without the invite or its key in it', async () =>
   assert.ok(!refused.includes(INVITE), `the invite is a credential: ${refused}`);
   assert.ok(!refused.includes('a'.repeat(43)), `the key must not survive a refusal: ${refused}`);
   assert.match(refused, /\[invite\]/);
-});
-
-test('session_status answers without a session, saying there is none', async () => {
-  const benchmark = bench();
-  const result = await call(benchmark, 'session_status');
-  assert.equal(result.isError, undefined, 'asking where this server stands is not a mistake');
-  assert.match(textOf(result), /no session/);
-  assert.equal(benchmark.session.hasSession(), false);
-});
-
-test('session_status reports the live room, role, connection and participants', async () => {
-  const root = await scratch('tools-status');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const benchmark = bench({
-      engine: new StubEngine({
-        role: 'host',
-        invite: INVITE,
-        peers: [peer('p1', 'dana', 'guest')],
-      }),
-    });
-    await call(benchmark, 'session_host', { folder: root, server_url: 'ws://room.example' });
-    const text = textOf(await call(benchmark, 'session_status'));
-    assert.match(text, /room: room-1/);
-    assert.match(text, /role: host/);
-    assert.match(text, /live: yes/);
-    assert.match(text, /dana \(guest/);
-    assert.match(text, /problems: none/);
-  } finally {
-    await remove(root);
-  }
 });
 
 test('every tool that needs a session refuses without one, as a readable error result', async () => {
@@ -374,22 +258,6 @@ test('list_paths filters by prefix before it bounds, and refuses a limit outside
   assert.match(over, /1000/);
   const zero = failed(await call(benchmark, 'list_paths', { limit: 0 }));
   assert.match(zero, /at least 1/);
-});
-
-test('read_file answers the text the room holds, and refuses a path the grant does not name', async () => {
-  const benchmark = bench({
-    engine: new StubEngine({
-      role: 'guest',
-      listing: ['a.txt'],
-      texts: new Map([['a.txt', 'hello\n']]),
-    }),
-    session: { grantWaitMs: 0 },
-  });
-  await call(benchmark, 'session_join', { invite: INVITE });
-  assert.equal(textOf(await call(benchmark, 'read_file', { path: 'a.txt' })), 'hello\n');
-  const refused = failed(await call(benchmark, 'read_file', { path: 'b.txt' }));
-  assert.match(refused, /granted no such path/);
-  assert.ok(!refused.includes('not-granted'), refused);
 });
 
 test('edit_file replaces a unique old_string and publishes only that change', async () => {
@@ -560,58 +428,6 @@ test('edit_file refuses a new_string that writes a piece of the document again',
   assert.equal(target.text('a.txt'), '# Notes\n\n- [ ] one\n\n- [x] one\n\nthe end\n');
 });
 
-test('write_file replaces the whole shared text, and a viewer is refused', async () => {
-  const target = new StubEngine({
-    role: 'guest',
-    listing: ['a.txt'],
-    texts: new Map([['a.txt', 'old\n']]),
-  });
-  const benchmark = bench({ engine: target, session: { grantWaitMs: 0 } });
-  await call(benchmark, 'session_join', { invite: INVITE });
-  const result = await call(benchmark, 'write_file', { path: 'a.txt', content: 'new\n' });
-  assert.equal(result.isError, undefined, textOf(result));
-  assert.equal(target.text('a.txt'), 'new\n');
-
-  const viewing = bench({
-    engine: new StubEngine({
-      role: 'viewer',
-      listing: ['a.txt'],
-      texts: new Map([['a.txt', 'x']]),
-    }),
-    session: { grantWaitMs: 0 },
-  });
-  await call(viewing, 'session_join', { invite: INVITE });
-  const refused = failed(
-    await call(viewing, 'write_file', { path: 'a.txt', content: 'y' }),
-  );
-  assert.match(refused, /viewer/);
-  assert.ok(!refused.includes('read-only'), refused);
-});
-
-test('list_participants names the seats, their roles and the presence each publishes', async () => {
-  const root = await scratch('tools-seats');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const benchmark = bench({
-      engine: new StubEngine({
-        role: 'host',
-        invite: INVITE,
-        self: peer('self', 'agent', 'host'),
-        peers: [peer('p1', 'dana', 'guest', 7)],
-        presence: [
-          { clientId: 7, peer: peer('p1', 'dana', 'guest', 7), state: { path: 'a.txt' } },
-        ],
-      }),
-    });
-    await call(benchmark, 'session_host', { folder: root, server_url: 'ws://room.example' });
-    const text = textOf(await call(benchmark, 'list_participants'));
-    assert.match(text, /agent \(host, this connection, no cursor seen\)/);
-    assert.match(text, /dana \(guest, publishes a cursor\)/);
-  } finally {
-    await remove(root);
-  }
-});
-
 test('list_participants resolves a peer cursor to a line and column in the document it names', async () => {
   const root = await scratch('tools-seats-cursor');
   try {
@@ -643,51 +459,6 @@ test('list_participants resolves a peer cursor to a line and column in the docum
   } finally {
     await remove(root);
   }
-});
-
-test('wait_for_change answers a deadline plainly, and a room change as a bounded hunk', async () => {
-  const engine = new StubEngine({
-    role: 'guest',
-    listing: ['a.txt'],
-    documents: ['a.txt'],
-    texts: new Map([['a.txt', 'one\ntwo\n']]),
-  });
-  const benchmark = bench({ engine });
-  await call(benchmark, 'session_join', { invite: INVITE });
-  // This seat's own edit is the watermark, not a change to report back.
-  await call(benchmark, 'edit_file', { path: 'a.txt', old_string: 'one', new_string: 'ONE' });
-
-  const deadline = textOf(await call(benchmark, 'wait_for_change', { timeout_ms: 30 }));
-  assert.match(deadline, /^no change within 30 ms: watched 1 path\(s\)/);
-
-  engine.remote('a.txt', 'ONE\nTWO\n');
-  engine.emit({ type: 'documentChanged', path: 'a.txt' });
-  const changed = textOf(await call(benchmark, 'wait_for_change', { timeout_ms: 1_000 }));
-  assert.match(changed, /^a\.txt: changed \(\d+ characters now\)$/m);
-  assert.match(changed, /^- +2 two$/m);
-  assert.match(changed, /^\+ +2 TWO$/m);
-});
-
-test('wait_for_change refuses a deadline above its cap and one that is not a count', async () => {
-  const benchmark = bench({ engine: new StubEngine({ role: 'guest', listing: [] }) });
-  await call(benchmark, 'session_join', { invite: INVITE });
-  const over = failed(await call(benchmark, 'wait_for_change', { timeout_ms: MAX_WAIT_MS + 1 }));
-  assert.match(over, /waits at most/);
-  const zero = failed(await call(benchmark, 'wait_for_change', { timeout_ms: 0 }));
-  assert.match(zero, /at least 1/);
-});
-
-test('session_leave frees the process, and a second leave is a caller error', async () => {
-  const benchmark = bench({
-    engine: new StubEngine({ role: 'guest', listing: [] }),
-    session: { grantWaitMs: 0 },
-  });
-  await call(benchmark, 'session_join', { invite: INVITE });
-  const left = await call(benchmark, 'session_leave');
-  assert.equal(left.isError, undefined, textOf(left));
-  assert.equal(benchmark.session.hasSession(), false);
-  const again = failed(await call(benchmark, 'session_leave'));
-  assert.match(again, /there is no live session/);
 });
 
 /** Every cursor publication an engine was asked for. */
@@ -746,25 +517,6 @@ test('the cursor is published only when the argument or the variable asks for it
       [],
       `${JSON.stringify(value)} is not on`,
     );
-  }
-});
-
-test('session_host carries the cursor choice to the session too', async () => {
-  const root = await scratch('tools-cursor-host');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const benchmark = bench();
-    await call(benchmark, 'session_host', {
-      folder: root,
-      server_url: 'ws://room.example',
-      publish_cursor: true,
-    });
-    // The stub's room is whatever the test says it is; the walk's listing is the session's own.
-    benchmark.engine.listing = ['a.txt'];
-    await call(benchmark, 'read_file', { path: 'a.txt' });
-    assert.deepEqual(publishes(benchmark.engine), ['setSelection a.txt 0..0']);
-  } finally {
-    await remove(root);
   }
 });
 

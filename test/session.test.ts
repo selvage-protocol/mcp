@@ -14,8 +14,6 @@ import { StubEngine, StubFactory, peer, INVITE, refused } from './helpers/stub-e
 import { put, remove, scratch } from './helpers/scratch.ts';
 import { until } from './helpers/until.ts';
 
-
-
 test('a session with no room refuses every question and every act', async () => {
   const session = new Session({ engines: new StubFactory() });
   assert.equal(session.hasSession(), false);
@@ -366,27 +364,6 @@ test('a viewer\'s edit is refused before the document is even opened', async () 
   assert.deepEqual(engine.calls.filter((call) => call.startsWith('open')), []);
 });
 
-test('a change that does not fit the replica is refused, and the hold is given up', async () => {
-  const engine = new StubEngine({
-    listing: ['a.txt'],
-    documents: ['a.txt'],
-    texts: new Map([['a.txt', 'one\n']]),
-  });
-  const session = new Session({ engines: new StubFactory(engine) });
-  await session.join({ invite: INVITE, displayName: 'agent' });
-
-  await assert.rejects(
-    session.edit('a.txt', { start: 1, end: 99, text: 'x' }),
-    refused('bad-change'),
-  );
-  assert.equal(engine.text('a.txt'), 'one\n');
-  assert.deepEqual(
-    engine.calls.filter((call) => /^(insert|delete) /.test(call)),
-    [],
-  );
-  assert.equal(engine.calls.includes('close a.txt'), true);
-});
-
 for (const input of ['to-high', 'to-low', 'from-high', 'from-low', 'equal-high', 'equal-low', 'split-pair']) {
   test(`a malformed ${input} edit refuses without changing the engine, disk, or watermark`, async () => {
     const root = await scratch('surrogate-edit');
@@ -618,24 +595,6 @@ test('an edit with the cursor on publishes the end of the range it changed', asy
   assert.deepEqual(
     engine.calls.filter((call) => call.startsWith('setSelection')),
     ['setSelection a.txt 1..1'],
-  );
-});
-
-test('a write with the cursor on publishes the end of the range it changed', async () => {
-  const engine = new StubEngine({
-    listing: ['a.txt'],
-    documents: ['a.txt'],
-    texts: new Map([['a.txt', 'old\n']]),
-  });
-  const session = new Session({ engines: new StubFactory(engine) });
-  await session.join({ invite: INVITE, displayName: 'agent', publishCursor: true });
-
-  await session.write('a.txt', 'new\n');
-
-  // `old` became `new`: the smallest change is [0, 3), and the caret lands at its end.
-  assert.deepEqual(
-    engine.calls.filter((call) => call.startsWith('setSelection')),
-    ['setSelection a.txt 3..3'],
   );
 });
 

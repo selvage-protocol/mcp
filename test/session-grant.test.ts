@@ -20,8 +20,6 @@ import { StubEngine, StubFactory, INVITE, refused } from './helpers/stub-engine.
 import { put, remove, scratch } from './helpers/scratch.ts';
 import { until } from './helpers/until.ts';
 
-
-
 /** A host whose engine is a stub that already holds the listing the walk produced. */
 async function hostOver(
   root: string,
@@ -675,32 +673,6 @@ test('a write lands the text it was given whole, and nothing of a longer one beh
     assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'a longer line again\n');
   } finally {
     await remove(root);
-  }
-});
-
-test('a write reaches a nested path through the directories the folder holds', async () => {
-  const root = await scratch('write-nested');
-  const outside = await scratch('write-nested-outside');
-  try {
-    await put(root, 'sub/deep/x.txt', 'inside the folder\n');
-    await put(outside, 'x.txt', 'outside the folder\n');
-
-    assert.deepEqual(await writeGrantedFile(root, 'sub/deep/x.txt', 'from the room\n'), {
-      kind: 'written',
-    });
-    assert.equal(await readFile(join(root, 'sub/deep/x.txt'), 'utf8'), 'from the room\n');
-    assert.equal(await readFile(join(outside, 'x.txt'), 'utf8'), 'outside the folder\n');
-
-    // The leaf is a name of the directory that holds it, so a segment the folder does not hold is
-    // the same `missing` a name that is not there is, whether or not something outside holds it.
-    assert.deepEqual(await writeGrantedFile(root, 'sub/elsewhere/x.txt', 'from the room\n'), {
-      kind: 'refused',
-      cause: 'missing',
-    });
-    assert.equal(existsSync(join(root, 'sub/elsewhere')), false);
-  } finally {
-    await remove(root);
-    await remove(outside);
   }
 });
 

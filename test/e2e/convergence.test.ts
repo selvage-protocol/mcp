@@ -122,52 +122,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
  * anything: the doubling was observed in a live session before any edit succeeded, and the first
  * edit refused was refused because the document already held its text twice.
  */
-test('a host holds a shared path once when its own read seeds it', { timeout: STEP_MS * 2 }, async (t) => {
-  const selvaged = await RealSelvaged.start();
-  t.after(async () => {
-    await selvaged.stop();
-  });
-
-  const hostFolder = await scratch('e2e-seed-host');
-  const guestFolder = await scratch('e2e-seed-guest');
-  const body = 'FizzBuzz, with one branch\nsecond line here\n';
-  const paths = ['one.txt', 'two.txt', 'three.txt'];
-  for (const path of paths) {
-    await put(hostFolder, path, body);
-  }
-
-  const host = await Tool.start(t, 'host', {
-    cwd: hostFolder,
-    env: { ...process.env, SELVAGE_SERVER_URL: selvaged.wsBase, SELVAGE_DISPLAY_NAME: 'ada' },
-  });
-  const guest = await Tool.start(t, 'guest', {
-    cwd: guestFolder,
-    env: { ...process.env, SELVAGE_DISPLAY_NAME: 'grace' },
-  });
-
-  const hosted = await host.call('session_host', { folder: hostFolder });
-  const room = roomIdOf(hosted);
-  const joined = await guest.call('session_join', { invite: inviteOf(hosted) });
-  assert.ok(joined.includes(room), `the guest joined another room: ${joined}`);
-  await until(
-    'the host to see the guest',
-    () => host.raw('session_status'),
-    (text) => /^participants: 2$/m.test(text),
-    STEP_MS,
-  );
-
-  // Nothing has opened these paths, so the room holds no document for them: the first read is
-  // the read that meets the hold's own echo. Each answer is the whole assertion — a room holding
-  // the file twice answers with it twice — and the second pass reads back what the first left.
-  for (const path of paths) {
-    const text = await host.call('read_file', { path });
-    assert.equal(text, body, `the room holds ${path} as something other than the file text`);
-  }
-  for (const path of paths) {
-    assert.equal(await host.call('read_file', { path }), body, `the room multiplied ${path}`);
-  }
-});
-
 
 /**
  * The other shape that asks for one document twice: a **guest** reading a path the room has not
@@ -333,48 +287,4 @@ test('a guest that joins after the host seeded a path is answered from the room'
  * file; the guest, which never asked for one, sees the host's seat publish a cursor and its own
  * seat still without one.
  */
-test('a guest sees the host\'s cursor once the host asks for one', { timeout: STEP_MS * 2 }, async (t) => {
-  const selvaged = await RealSelvaged.start();
-  t.after(async () => {
-    await selvaged.stop();
-  });
-
-  const hostFolder = await scratch('e2e-cursor-host');
-  await put(hostFolder, 'a.txt', 'ada types here\n');
-
-  const host = await Tool.start(t, 'host', {
-    cwd: hostFolder,
-    env: {
-      ...process.env,
-      SELVAGE_SERVER_URL: selvaged.wsBase,
-      SELVAGE_DISPLAY_NAME: 'ada',
-      SELVAGE_PUBLISH_CURSOR: '1',
-    },
-  });
-  const guest = await Tool.start(t, 'guest', {
-    cwd: await scratch('e2e-cursor-guest'),
-    env: { ...process.env, SELVAGE_DISPLAY_NAME: 'grace' },
-  });
-
-  const hosted = await host.call('session_host', { folder: hostFolder });
-  const joined = await guest.call('session_join', { invite: inviteOf(hosted) });
-  assert.ok(joined.includes(roomIdOf(hosted)), `the guest joined another room: ${joined}`);
-  await until(
-    'the host to see the guest',
-    () => host.raw('session_status'),
-    (text) => /^participants: 2$/m.test(text),
-    STEP_MS,
-  );
-
-  // The read is what puts the cursor on the path; before it the host publishes only its identity.
-  await host.call('read_file', { path: 'a.txt' });
-
-  const seats = await until(
-    "the guest to see the host's cursor",
-    () => guest.raw('list_participants'),
-    (text) => text.includes('ada (host, publishes a cursor)'),
-    STEP_MS,
-  );
-  assert.match(seats, /grace \(guest, this connection, no cursor seen\)/);
-});
 

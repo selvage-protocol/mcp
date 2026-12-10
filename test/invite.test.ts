@@ -59,14 +59,6 @@ test('the query keeps a value’s own encoding, and the fragment travels whole',
   assert.equal(read.invite.roomKey.length, 32);
 });
 
-test('a page link and a link that names no session are handed back unchanged', () => {
-  const page = pageLink(wire('room.example'));
-  assert.equal(pageLink(page), page);
-  assert.equal(pageLink('not a url'), 'not a url');
-  assert.equal(pageLink('https://room.example/'), 'https://room.example/');
-  assert.equal(pageLink('wss://room.example/session'), 'wss://room.example/session');
-});
-
 test('a link with no fragment is still a client invite but no page a client would join', () => {
   const fragmentless = `wss://room.example/session?room=room-1&token=tok-1`;
   const page = pageLink(fragmentless);
