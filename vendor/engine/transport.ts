@@ -140,7 +140,6 @@ export function openSocket(
       }
     };
 
-
     let oversizeRefused = false;
     const refuseOversize = (): void => {
       if (oversizeRefused) {
