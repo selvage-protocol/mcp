@@ -243,6 +243,47 @@ test('a host answers a hold from its own folder, and a read goes through the sha
   }
 });
 
+test('a seed batch stops when the session is left mid-batch', async () => {
+  const root = await scratch('seed-leave');
+  try {
+    await put(root, 'a.txt', 'from the folder\n');
+    await put(root, 'b.txt', 'bee\n');
+    const walked = await enumerateGrant(root);
+    let sessionRef: Session | undefined;
+    let leaving: Promise<void> | undefined;
+    const engine = new StubEngine({
+      role: 'host',
+      invite: INVITE,
+      listing: walked.paths,
+      // Leaving at the moment the batch reaches for b.txt: the generation bump is
+      // synchronous, so a batch still holding the old session's listing set stops here
+      // instead of seeding the old folder's b.txt into whatever session follows.
+      onHas: (path) => {
+        if (path === 'b.txt') {
+          leaving = sessionRef?.leave();
+        }
+      },
+    });
+    const { session } = await hostOver(root, engine);
+    sessionRef = session;
+    engine.emit({ type: 'documentsChanged', documents: ['a.txt', 'b.txt'] });
+    await until(
+      'a.txt to be seeded before the leave',
+      () => engine.text('a.txt'),
+      (text) => text === 'from the folder\n',
+    );
+    await leaving;
+    assert.deepEqual(
+      engine.calls.filter((call) => call.includes('b.txt')),
+      [],
+      'the batch seeded past the leave',
+    );
+    assert.equal(engine.text('b.txt'), '');
+  } finally {
+    await remove(root);
+  }
+});
+
 test('a host seeds a path once while a second ask for it is in flight', async () => {
   const root = await scratch('one-seed');
   try {

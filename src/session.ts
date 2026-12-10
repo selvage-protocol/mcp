@@ -470,6 +470,8 @@ export class Session {
   private cut: GrantCut | undefined;
   private live = false;
   /** Whether the live session was opened with `publishCursor`. */
+  /** Bumped the moment a leave starts: batches captured against the old session stop there. */
+  private sessionGeneration = 0;
   private cursorEnabled = false;
   /** The last position published, kept so the renewal can repeat it. */
   private cursor: { readonly path: string; readonly at: number } | undefined;
@@ -618,6 +620,7 @@ export class Session {
    * process is free for the next session.
    */
   async leave(): Promise<void> {
+    this.sessionGeneration += 1;
     await this.mutating(() => this.end());
   }
 
@@ -1189,9 +1192,13 @@ export class Session {
     // One membership set for the batch: the listing can hold 100k paths, and copying or
     // scanning it per hold would make a room-wide seed quadratic in the grant size.
     const granted = new Set(this.grantedPaths());
+    const generation = this.sessionGeneration;
     for (const path of documents) {
+      if (generation !== this.sessionGeneration) {
+        return;
+      }
       try {
-        await this.seedDocument(path, true, granted);
+        await this.seedDocument(path, true, granted, generation);
       } catch (error: unknown) {
         this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${sentence(error)}`);
       }
@@ -1219,6 +1226,7 @@ export class Session {
     path: string,
     fromRoom: boolean,
     granted?: ReadonlySet<string>,
+    generation?: number,
   ): Promise<void> {
     const engine = this.requireLive('seeding a document');
     const root = this.root;
@@ -1230,6 +1238,11 @@ export class Session {
     // in by holding its name. A seed this seat's own tools ask for is not gated here: the
     // caller is the folder's own agent, and `read` already applies the listing gate itself
     // before it ever waits for a document.
+    // A batch from a session that has since been left: its listing set and folder are the
+    // old session's, and seeding from them would read the old folder into whatever follows.
+    if (generation !== undefined && generation !== this.sessionGeneration) {
+      return;
+    }
     if (fromRoom && !(granted ?? new Set(this.grantedPaths())).has(path)) {
       throw new SessionRefused(
         'not-granted',
