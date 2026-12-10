@@ -200,19 +200,33 @@ export function toBufferOffset(
     return 0;
   }
   const entry = crlfEntry(bufferText);
-  while (!entry.complete) {
-    const pairs = entry.starts.length;
-    if (pairs > 0 && entry.starts[pairs - 1] - (pairs - 1) >= replicas) {
-      break;
+  // A pair counts only when its replica index (start less the pairs before it) is below
+  // `replicas`. Such a pair starts before replicas + pairs-before-it, and pairs-before-it
+  // is at most start/2, so every counting pair starts before 2 * replicas. Search only
+  // that window (plus one lookahead code unit), and stop as soon as the next pair's
+  // replica-index floor (scannedTo less the pairs found) reaches `replicas`.
+  if (!entry.complete && entry.scannedTo - entry.starts.length < replicas) {
+    const from = entry.scannedTo;
+    const windowEnd = Math.min(2 * replicas + 1, bufferText.length);
+    const window = bufferText.slice(from, windowEnd);
+    let at = window.indexOf('\r\n');
+    while (at !== -1) {
+      entry.starts.push(from + at);
+      entry.scannedTo = from + at + 2;
+      if (entry.scannedTo - entry.starts.length >= replicas) {
+        break;
+      }
+      at = window.indexOf('\r\n', at + 2);
     }
-    const at = bufferText.indexOf('\r\n', entry.scannedTo);
     if (at === -1) {
-      entry.complete = true;
-      entry.scannedTo = bufferText.length;
-      break;
+      if (windowEnd >= bufferText.length) {
+        entry.complete = true;
+        entry.scannedTo = bufferText.length;
+      } else if (entry.scannedTo < 2 * replicas) {
+        // No pair starts in the window: resume at its end on a later request.
+        entry.scannedTo = 2 * replicas;
+      }
     }
-    entry.starts.push(at);
-    entry.scannedTo = at + 2;
   }
   if (entry.complete && replicas >= bufferText.length - entry.starts.length) {
     return bufferText.length;
@@ -262,15 +276,27 @@ function crlfEntry(bufferText: string): CrlfIndex {
 /** The index for `bufferText`, extended until every pair starting before `bufferEnd` is in it. */
 function crlfStartsBefore(bufferText: string, bufferEnd: number): number[] {
   const entry = crlfEntry(bufferText);
-  while (!entry.complete && entry.scannedTo < bufferEnd) {
-    const at = bufferText.indexOf('\r\n', entry.scannedTo);
-    if (at === -1) {
-      entry.complete = true;
-      entry.scannedTo = bufferText.length;
-      break;
-    }
-    entry.starts.push(at);
-    entry.scannedTo = at + 2;
+  if (entry.complete || entry.scannedTo >= bufferEnd) {
+    return entry.starts;
+  }
+  // Search only the prefix this conversion reads. An unbounded indexOf would scan to the
+  // next pair however far past bufferEnd it starts, so a near-start offset on a long line
+  // paid for the whole line. The window is searched once here, and scannedTo resumes
+  // from where it ends.
+  const from = entry.scannedTo;
+  const windowEnd = Math.min(bufferEnd + 1, bufferText.length);
+  const window = bufferText.slice(from, windowEnd);
+  let at = window.indexOf('\r\n');
+  while (at !== -1) {
+    entry.starts.push(from + at);
+    entry.scannedTo = from + at + 2;
+    at = window.indexOf('\r\n', at + 2);
+  }
+  if (windowEnd >= bufferText.length) {
+    entry.complete = true;
+    entry.scannedTo = bufferText.length;
+  } else if (entry.scannedTo < bufferEnd) {
+    entry.scannedTo = bufferEnd;
   }
   return entry.starts;
 }
