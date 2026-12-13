@@ -94,15 +94,28 @@ test('hosting answers with the room, both links to it, and the granted path coun
   }
 });
 
-test('the server address falls back to SELVAGE_SERVER_URL, and its absence names both places to set it', async () => {
+test('the server address falls back to SELVAGE_SERVER_URL, and with no address anywhere this process runs the relay', async () => {
   const root = await scratch('tools-url');
   try {
     await put(root, 'a.txt', 'one\n');
-    const missing = bench();
-    const refused = failed(await call(missing, 'session_host', { folder: root }));
-    assert.match(refused, /server_url/);
-    assert.match(refused, /SELVAGE_SERVER_URL/);
-    assert.equal(missing.factory.hosted.length, 0, 'nothing is hosted without an address');
+    let stopped = false;
+    const relayed = bench({
+      session: {
+        startRelay: async () => ({
+          baseUrl: 'ws://relay.example',
+          stop: async () => {
+            stopped = true;
+          },
+        }),
+      },
+    });
+    const hostedRelay = await call(relayed, 'session_host', { folder: root });
+    assert.equal(hostedRelay.isError, undefined, textOf(hostedRelay));
+    // The engine is handed the relay's own address when no server was named.
+    assert.equal(relayed.factory.hosted[0]?.baseUrl, 'ws://relay.example');
+    assert.equal(stopped, false);
+    await relayed.session.leave();
+    assert.equal(stopped, true, 'leaving stops the relay this process ran');
 
     const fromEnv = bench({ env: { SELVAGE_SERVER_URL: 'ws://env.example' } });
     const result = await call(fromEnv, 'session_host', { folder: root });

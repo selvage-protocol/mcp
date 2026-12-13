@@ -80,7 +80,7 @@ jobs:
           lychee --version
 
       # Every relative link in the reader-facing prose, and every URL it carries. The scope is
-      # `README.md` rather than every Markdown file this repository holds, and `docs/` joins it
-      # with its first page; `lychee.toml` says why.
-      - name: links over the README
-        run: lychee --config lychee.toml --no-progress README.md
+      # `README.md` and `docs/` rather than every Markdown file this repository holds;
+      # `lychee.toml` says why.
+      - name: links over the README and docs
+        run: lychee --config lychee.toml --no-progress README.md docs

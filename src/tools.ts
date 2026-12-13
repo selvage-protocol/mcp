@@ -263,7 +263,7 @@ function hostTool(session: Session, env: Environment): ToolDefinition {
   return {
     name: 'session_host',
     description:
-      "Share a folder with a room and host it, and answer with the two links that open it. The folder is walked once, here: the paths the walk finds are the room's listing, and only a file the folder holds at that moment can be listed, so a file that appears in the folder later is not listed until a new session, because nothing republishes the listing — and a host cannot create a file its folder does not already hold. A person opens the page link in a browser; a client — another session_join included — joins with the client invite, and either form works. Both links carry the same room, token and key fragment, and the fragment is the credential: hand a link, whole, only to whoever should join. A host leaving closes the room for everyone. Takes the folder, the server address, a display name, and the two opt-ins: whether to publish a cursor, and whether to tell the client about room activity as it happens.",
+      "Share a folder with a room and host it, and answer with the two links that open it. The folder is walked once, here: the paths the walk finds are the room's listing, and only a file the folder holds at that moment can be listed, so a file that appears in the folder later is not listed until a new session, because nothing republishes the listing — and a host cannot create a file its folder does not already hold. A person opens the page link in a browser; a client — another session_join included — joins with the client invite, and either form works. Both links carry the same room, token and key fragment, and the fragment is the credential: hand a link, whole, only to whoever should join. A host leaving closes the room for everyone. With no server address from the argument or the SELVAGE_SERVER_URL variable, this process runs the room's relay and the invite names the address it advertises. Takes the folder, an optional server address, a display name, and the two opt-ins: whether to publish a cursor, and whether to tell the client about room activity as it happens.",
     inputSchema: objectSchema(
       {
         folder: {
@@ -272,7 +272,7 @@ function hostTool(session: Session, env: Environment): ToolDefinition {
         },
         server_url: {
           type: 'string',
-          description: `The Selvage server's address, such as ws://127.0.0.1:8080. Falls back to the ${SERVER_URL_VARIABLE} variable.`,
+          description: `The Selvage server's address, such as ws://127.0.0.1:8080. Falls back to the ${SERVER_URL_VARIABLE} variable, and with neither this process runs the room's relay instead.`,
         },
         display_name: {
           type: 'string',
@@ -291,11 +291,6 @@ function hostTool(session: Session, env: Environment): ToolDefinition {
           return failure(problem);
         }
         const serverUrl = optionalText(args, 'server_url') ?? env[SERVER_URL_VARIABLE];
-        if (serverUrl === undefined || serverUrl === '') {
-          return failure(
-            `hosting needs the server's address: pass "server_url" or set the ${SERVER_URL_VARIABLE} variable`,
-          );
-        }
         const name = displayName(args, env);
         const nameProblem = displayNameProblem(name);
         if (nameProblem !== undefined) {

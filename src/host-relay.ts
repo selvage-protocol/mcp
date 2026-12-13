@@ -30,15 +30,24 @@ import {
   code,
   event,
 } from '../vendor/engine/index.ts';
-// The close numbers are the one `selvage/2` name the engine's seam does not re-export: a client
-// only reads them off a socket it is being closed on.
-import { close } from '../vendor/engine/envelope.ts';
+// The close numbers and the endpoint path are `selvage/2` names the engine's seam does not
+// re-export: a client only reads the numbers off a socket it is being closed on.
+import { ENDPOINT_PATH, close } from '../vendor/engine/envelope.ts';
 
 /** The most peers one room seats (§2.1). */
 const MAX_PEERS_PER_ROOM = 128;
 
 /** The largest frame this relay reads or writes (§2.1). Over it, `ws` drops the connection. */
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+
+/** How long a connection may sit unseated before `session.hello` is demanded of it (§2.1, §5). */
+const HELLO_TIMEOUT_MS = 10_000;
+
+/** The most one connection may be sent ahead of reading it (§2.1). Past it, the peer is dropped. */
+const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
+
+/** How many ping intervals may pass unanswered before the connection is dropped (§2.1). */
+const MISSED_PINGS = 2;
 
 /**
  * How long a room survives its last connection ending (`§9`): a room is still joinable
@@ -64,6 +73,10 @@ interface Client {
   seated: boolean;
   /** Whether the last ping was answered, which is how a dead socket is found. */
   alive: boolean;
+  /** Pings sent since the last pong; the connection ends when this reaches `MISSED_PINGS`. */
+  missed: number;
+  /** The deadline for this connection to seat itself, cleared once it has. */
+  helloTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface Room {
@@ -112,12 +125,31 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }
     response.writeHead(200, { 'content-type': 'application/json' }).end(meta);
   });
-  const sockets = new WebSocketServer({ server: http, maxPayload: MAX_FRAME_BYTES });
+  const sockets = new WebSocketServer({
+    server: http,
+    maxPayload: MAX_FRAME_BYTES,
+    verifyClient: (info, done) => {
+      const path = (info.req.url ?? '').split('?')[0];
+      done(path === ENDPOINT_PATH, 404, 'Not Found');
+    },
+  });
 
   // --- the room --------------------------------------------------------------
 
+  /** Whether sending `bytes` more to this peer would pass its queue bound (§2.1). */
+  const overQueue = (client: Client, bytes: number): boolean => {
+    if (client.socket.bufferedAmount + bytes > MAX_QUEUE_BYTES) {
+      client.socket.terminate();
+      return true;
+    }
+    return false;
+  };
+
   const send = (client: Client, name: string, params: unknown): void => {
-    client.socket.send(JSON.stringify({ v: WIRE_VERSION, event: name, params }));
+    const payload = JSON.stringify({ v: WIRE_VERSION, event: name, params });
+    if (!overQueue(client, Buffer.byteLength(payload))) {
+      client.socket.send(payload);
+    }
   };
 
   const alert = (client: Client, codeName: string, message: string): void => {
@@ -137,7 +169,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     error?: { code: string; message: string },
   ): void => {
     const body = error === undefined ? { result: result ?? {} } : { error };
-    client.socket.send(JSON.stringify({ v: WIRE_VERSION, id, ...body }));
+    const payload = JSON.stringify({ v: WIRE_VERSION, id, ...body });
+    if (!overQueue(client, Buffer.byteLength(payload))) {
+      client.socket.send(payload);
+    }
   };
 
   const broadcast = (room: Room, name: string, params: unknown, except?: string): void => {
@@ -177,6 +212,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
 
   /** A connection is gone: the room is told, and its grace arms when it was the last one. */
   const depart = (client: Client): void => {
+    if (client.helloTimer !== undefined) {
+      clearTimeout(client.helloTimer);
+      client.helloTimer = undefined;
+    }
     if (!clients.delete(client.id)) {
       return;
     }
@@ -191,6 +230,22 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }
   };
 
+  /**
+   * The name a hello or rename may seat, judged as the reference server judges it
+   * (`validate_name`): a control character anywhere refuses it, and blank or over the bound
+   * refuse the trimmed form. `undefined` when the name cannot be seated.
+   */
+  const validDisplayName = (value: unknown): string | undefined => {
+    if (typeof value !== 'string' || /\p{Cc}/u.test(value)) {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    if (trimmed === '' || trimmed.length > MAX_DISPLAY_NAME_UNITS) {
+      return undefined;
+    }
+    return trimmed;
+  };
+
   /** The handshake (`§5`): the first text frame seats the connection, minting or joining a room. */
   const hello = (
     client: Client,
@@ -198,21 +253,30 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     room: string | undefined,
     token: string | undefined,
   ): void => {
-    let message: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      message = JSON.parse(text) as Record<string, unknown>;
+      parsed = JSON.parse(text);
     } catch {
       refuse(client, code.badMessage, 'not a session envelope');
       return;
     }
+    if (!isRecord(parsed)) {
+      refuse(client, code.badMessage, 'not a session envelope');
+      return;
+    }
+    const message = parsed;
     if (message.method !== 'session.hello') {
       refuse(client, code.helloRequired, 'the first method must be session.hello');
       return;
     }
     const params = isRecord(message.params) ? message.params : {};
-    const displayName = typeof params['display_name'] === 'string' ? params['display_name'] : '';
-    if (displayName.trim() === '' || displayName.length > MAX_DISPLAY_NAME_UNITS) {
-      refuse(client, code.badParams, 'a display_name of one to 32 characters is required');
+    const displayName = validDisplayName(params['display_name']);
+    if (displayName === undefined) {
+      refuse(
+        client,
+        code.badParams,
+        'a display_name is blank, over the bound, or carries control characters',
+      );
       return;
     }
     const awareness =
@@ -268,13 +332,18 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
 
   /** A seated connection's text frame: the two requests `selvage/2` defines, and nothing else. */
   const request = (client: Client, text: string): void => {
-    let message: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      message = JSON.parse(text) as Record<string, unknown>;
+      parsed = JSON.parse(text);
     } catch {
       alert(client, code.badMessage, 'not a session envelope');
       return;
     }
+    if (!isRecord(parsed)) {
+      alert(client, code.badMessage, 'not a session envelope');
+      return;
+    }
+    const message = parsed;
     const id = typeof message.id === 'number' ? Math.trunc(message.id) : undefined;
     if (id === undefined) {
       alert(client, code.badMessage, 'a request needs an id');
@@ -290,13 +359,13 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }
     if (message.method === 'session.rename') {
       const params = isRecord(message.params) ? message.params : {};
-      const displayName = typeof params['display_name'] === 'string' ? params['display_name'] : '';
+      const displayName = validDisplayName(params['display_name']);
       // §5: a name over the bound is refused rather than truncated, and a refusal leaves the
       // connection seated.
-      if (displayName.trim() === '' || displayName.length > MAX_DISPLAY_NAME_UNITS) {
+      if (displayName === undefined) {
         respond(client, id, undefined, {
           code: code.badParams,
-          message: 'the display_name is blank or over the bound',
+          message: 'the display_name is blank, over the bound, or carries control characters',
         });
         return;
       }
@@ -325,11 +394,15 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     if (room === undefined) {
       return;
     }
+    const bytes = frameByteLength(data);
     for (const peerId of room.peers) {
       if (peerId === from.id) {
         continue;
       }
-      clients.get(peerId)?.socket.send(data, { binary: true });
+      const peer = clients.get(peerId);
+      if (peer !== undefined && !overQueue(peer, bytes)) {
+        peer.socket.send(data, { binary: true });
+      }
     }
   };
 
@@ -344,8 +417,15 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       peer: { peer_id: id, display_name: '' },
       seated: false,
       alive: true,
+      missed: 0,
     };
     clients.set(id, client);
+    client.helloTimer = setTimeout(() => {
+      if (!client.seated) {
+        refuse(client, code.helloRequired, 'session.hello was not sent in time');
+      }
+    }, HELLO_TIMEOUT_MS);
+    client.helloTimer.unref();
 
     socket.on('pong', () => {
       client.alive = true;
@@ -373,17 +453,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     });
   });
 
-  // §2.1: two unanswered intervals end the connection as an ordinary drop, which is `peer.left`.
-  const keepalive = setInterval(() => {
-    for (const client of clients.values()) {
-      if (!client.alive) {
-        client.socket.terminate();
-        continue;
-      }
-      client.alive = false;
-      client.socket.ping();
-    }
-  }, DEFAULT_KEEPALIVE.ping_interval_ms);
 
   const port = await new Promise<number>((bound, failed) => {
     http.once('error', failed);
@@ -396,6 +465,22 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       bound(address.port);
     });
   });
+  // §2.1: two unanswered intervals end the connection as an ordinary drop, which is `peer.left`.
+  const keepalive = setInterval(() => {
+    for (const client of clients.values()) {
+      if (!client.alive) {
+        client.missed += 1;
+        if (client.missed >= MISSED_PINGS) {
+          client.socket.terminate();
+          continue;
+        }
+      } else {
+        client.missed = 0;
+      }
+      client.alive = false;
+      client.socket.ping();
+    }
+  }, DEFAULT_KEEPALIVE.ping_interval_ms);
 
   const host = options.advertiseHost ?? (await advertisedHost());
   let stopped = false;
@@ -414,6 +499,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       }
       rooms.clear();
       for (const client of clients.values()) {
+        if (client.helloTimer !== undefined) {
+          clearTimeout(client.helloTimer);
+          client.helloTimer = undefined;
+        }
         client.socket.terminate();
       }
       clients.clear();
@@ -443,6 +532,13 @@ function closeCode(codeName: string): number {
     default:
       return close.protocolError;
   }
+}
+
+function frameByteLength(data: RawData): number {
+  if (Array.isArray(data)) {
+    return data.reduce((sum, part) => sum + part.byteLength, 0);
+  }
+  return data.byteLength;
 }
 
 function hex(bytes: number): string {

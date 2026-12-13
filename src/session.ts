@@ -536,6 +536,9 @@ export class Session {
   private async openHost(options: HostOptions): Promise<HostedSession> {
     this.assertFree('host');
     const given = options.serverUrl?.trim();
+    const root = resolve(options.root);
+    const walked = await enumerateGrant(root);
+    this.listing.replace(walked.paths);
     let relay: HostRelay | undefined;
     if (given === undefined || given === '') {
       try {
@@ -553,9 +556,6 @@ export class Session {
         masked(address, `not a session address: ${address}`, '[address]'),
       );
     }
-    const root = resolve(options.root);
-    const walked = await enumerateGrant(root);
-    this.listing.replace(walked.paths);
     let engine: SessionEngine;
     try {
       engine = await this.engines.host({

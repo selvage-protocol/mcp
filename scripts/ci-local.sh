@@ -7,7 +7,7 @@
 #   scripts/ci-local.sh e2e      # the two-process proof: two MCP servers over stdio, one room on
 #                                # a real `selvaged` — the published binary, fetched as the job does
 #   scripts/ci-local.sh lint     # actionlint over the workflow files
-#   scripts/ci-local.sh links    # lychee over README.md: every relative link and every URL the
+#   scripts/ci-local.sh links    # lychee over README.md and docs/: every relative link and every URL the
 #                                # reader-facing prose carries
 #   scripts/ci-local.sh contracts WORKSPACE SPEC_REF --revision mcp=REF --revision vscode_client=REF
 #   scripts/ci-local.sh all      # lint + checks + e2e + links (contracts require explicit inputs)
@@ -87,12 +87,11 @@ job_lint() {
 }
 
 # The scope is this repository's reader-facing front matter and not every Markdown file it holds:
-# `vendor/` is a copy of another repository's tree, checked where it is written. `docs/` is not
-# named yet because it does not exist; the first page to land there joins this argument and the
-# workflow's, and `lychee.toml` says so.
+# `vendor/` is a copy of another repository's tree, checked where it is written, and `docs/` is
+# named with its first page, so a page that lands there joins this argument and the workflow's.
 job_links() {
-  say "links: lychee over README.md"
-  run_lychee --config lychee.toml --no-progress README.md
+  say "links: lychee over README.md and docs/"
+  run_lychee --config lychee.toml --no-progress README.md docs
 }
 
 case "${1:-all}" in
