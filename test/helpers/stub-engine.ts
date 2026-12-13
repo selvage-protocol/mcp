@@ -203,11 +203,6 @@ export class StubEngine implements SessionEngine {
     this.self.display_name = displayName;
   }
 
-  async grant(paths: readonly string[]): Promise<void> {
-    this.calls.push(`grant ${paths.join(',')}`);
-    this.listing = [...paths];
-  }
-
   grantedPaths(): string[] {
     return [...this.listing];
   }

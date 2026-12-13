@@ -90,10 +90,10 @@ for (const at of [0, 1, PEERS - 1]) {
 }
 assert.ok(rows.every((row) => row.peerId === 'self' || row.aware), 'every remote peer is aware');
 
-const textCallsAtStart = engine.textCalls;
 for (let at = 0; at < WARMUP; at += 1) {
   session.participants();
 }
+const textCallsAtStart = engine.textCalls;
 const samples = [];
 for (let at = 0; at < SAMPLES; at += 1) {
   const started = performance.now();
