@@ -66,10 +66,11 @@ export function parseLine(line: string): ParsedLine {
   const method = parsed['method'];
   if (method === undefined) {
     if (parsed['result'] !== undefined || parsed['error'] !== undefined) {
-      const { result: replied } = parsed;
       return {
         kind: 'unsolicited',
-        reason: `a response (id ${JSON.stringify(parsed['id'])}, ${'error' in parsed ? 'error' : `result ${JSON.stringify(replied)}`}) to a request this server never sent`,
+        // The result itself is not echoed: it is the sender's own text, and a diagnostic
+        // is a log copy nobody asked for.
+        reason: `a response (id ${JSON.stringify(parsed['id'])}, ${'error' in parsed ? 'error' : 'result'}) to a request this server never sent`,
       };
     }
     return malformed('Invalid Request: the message has neither a method nor a result');

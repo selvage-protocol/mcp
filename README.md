@@ -91,7 +91,8 @@ takes on its own. The git form above is the same package a publish would carry.
 `SELVAGE_SERVER_URL` is the Selvage server's address, and it matters because it is the only way
 the address arrives without being asked for: a client starts this server as a subprocess and has
 nothing to answer a question with, so `session_host` falls back to this variable when its
-`server_url` argument is left out, and refuses, naming both, when neither is there. A bare
+`server_url` argument is left out, and with neither this process runs the room's relay itself
+and the invite names the address it advertises. A bare
 `ws://host:port` is enough — the engine adds the `/session` path — and what you hand it is the
 address `selvaged` prints. `SELVAGE_DISPLAY_NAME` is the name the other seats see; without it
 this server seats itself as `agent`.
@@ -194,11 +195,6 @@ is reported with its document and no position, rather than at a position this se
 - **A host cannot create a file its folder does not already hold.** The write side of the path
   clamp is a read: a write happens only for a path the folder already resolves to a plain file of
   it, so a path the room has and the folder does not is a recorded refusal, not a new file.
-- **Queued host write-back is not generation-bound.** `applyFromRoom` reads the current engine
-  and root inside a serialized callback; ending a session clears the write queue map without
-  canceling callbacks already queued. A callback could therefore observe a subsequent session's
-  engine and folder. This is an unreproduced lifecycle limitation, not a demonstrated failure
-  or a claimed fix. The absent-document guard does not establish session-generation isolation.
 - **Nothing republishes the listing after the initial walk.** The paths a host's walk finds are
   the room's listing for the life of the session; a file added to the folder later is not listed
   until a new session, and no folder watcher runs on this side.
@@ -228,6 +224,10 @@ a page.
 After `npm ci`, `npm run typecheck` and `npm test` run the server-free checks in CI. The suite
 includes interop against a real third-party client, the official `@modelcontextprotocol/sdk`,
 driving the shipped process.
+
+`docs/invariants.md` records the audit of what this server assumes without saying so: every
+implicit invariant, whether it is proved, tested, broken by a counterexample that is now fixed,
+or left as a stated residual.
 
 `test/packed.test.ts` is the packaging proof rather than the exercise: it runs `npm pack` here,
 installs the tarball into a scratch project outside this checkout, and drives the installed command

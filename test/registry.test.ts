@@ -306,3 +306,81 @@ test('logging/setLevel is a method this server has only when it has a channel to
   });
   assert.equal(errorOf(missing)['code'], -32601);
 });
+
+test('a schema mutated after registration cannot change what calls are validated against', async () => {
+  const schema: JsonSchema = {
+    type: 'object',
+    properties: { port: { type: 'integer' } },
+    required: ['port'],
+    additionalProperties: false,
+  };
+  const registry = new ToolRegistry();
+  let called = false;
+  registry.register({
+    name: 'open',
+    description: 'Opens.',
+    inputSchema: schema,
+    handler: async () => {
+      called = true;
+      return { content: [{ type: 'text', text: 'ok' }] };
+    },
+  });
+  // The caller's retained object is its own: the registry cloned it at registration, so
+  // dropping `required` there changes nothing a call is judged by.
+  const mutable = schema as unknown as Record<string, unknown>;
+  delete mutable['required'];
+  mutable['oneOf'] = [{ required: ['port'] }];
+  const outcome = await registry.call('open', {});
+  assert.equal(outcome.kind, 'invalidArguments');
+  assert.equal(called, false, 'the handler ran against a schema nobody validated');
+  // And the schema `list` hands out is frozen through, nested objects included.
+  const listed = registry.list()[0]?.inputSchema as unknown as Record<string, unknown>;
+  assert.throws(() => {
+    listed['oneOf'] = [];
+  }, TypeError);
+  assert.throws(() => {
+    (listed['properties'] as Record<string, unknown>)['port'] = { type: 'string' };
+  }, TypeError);
+});
+
+test('a tool without a handler and a schema with a non-string title are refused at registration', () => {
+  const registry = new ToolRegistry();
+  assert.throws(
+    () =>
+      registry.register({
+        name: 'a',
+        description: 'x',
+        inputSchema: { type: 'object' },
+        handler: undefined,
+      } as never),
+    /needs a handler/,
+  );
+  assert.throws(
+    () =>
+      registry.register({
+        name: 'b',
+        description: 'x',
+        inputSchema: { type: 'object', title: 123 } as never,
+        handler: async () => ({ content: [] }),
+      }),
+    /"title" that is not a string/,
+  );
+  // A cyclic enum value cannot be copied or frozen: refused as a schema error, not by
+  // a stack overflow from deep in the clone.
+  const member: Record<string, unknown> = {};
+  member['self'] = member;
+  assert.throws(
+    () =>
+      registry.register({
+        name: 'c',
+        description: 'x',
+        inputSchema: {
+          type: 'object',
+          properties: { kind: { type: 'string', enum: [member] } },
+        } as never,
+        handler: async () => ({ content: [] }),
+      }),
+    /schema this server cannot copy/,
+  );
+});
+

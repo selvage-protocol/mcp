@@ -64,7 +64,8 @@ export async function serve(server: Server, io: TransportIO): Promise<void> {
         return;
     }
   };
-
+  let inputFailure: unknown;
+  let inputFailed = false;
   // Newline-delimited reader: chunks are joined once per line, bytes counted as they
   // land, and a line past the bound is dropped with a parse error naming no id.
   let pending: string[] = [];
@@ -118,6 +119,7 @@ export async function serve(server: Server, io: TransportIO): Promise<void> {
     collect(from === 0 ? chunk : chunk.slice(from));
   };
 
+  try {
   await new Promise<void>((done, failed) => {
     io.input.setEncoding('utf8');
     io.input.on('data', (chunk: string) => {
@@ -129,10 +131,17 @@ export async function serve(server: Server, io: TransportIO): Promise<void> {
     });
     io.input.on('error', failed);
   });
+  } catch (error: unknown) {
+    // A broken input stream is an end of input too: settle, drain, then report.
+    inputFailed = true;
+    inputFailure = error;
+    io.onClosed?.();
+  }
   for (;;) {
     const pending_ = [...outstanding];
     if (pending_.length === 0) break;
     await Promise.all(pending_);
   }
   if (failure !== undefined) throw failure;
+  if (inputFailed) throw inputFailure;
 }

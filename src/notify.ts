@@ -22,7 +22,10 @@ export class ActivityChannel implements LoggingControl {
   }
 
   setLevel(level: LogLevel): void {
-    this.minimum = LOG_LEVELS.indexOf(level);
+    const at = LOG_LEVELS.indexOf(level);
+    if (at >= 0) {
+      this.minimum = at;
+    }
   }
 
   deliver(activity: Activity): void {

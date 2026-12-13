@@ -290,3 +290,23 @@ test('a malformed arrival is refused and repair remains an arrival', async () =>
   assert.equal(report.changes[0]?.kind, 'appeared');
   assert.equal(report.changes[0]?.length, 2);
 });
+
+test('a report over its byte bound is cut to fit and says so', async () => {
+  const engine = new StubEngine({
+    listing: ['big.txt'],
+    documents: ['big.txt'],
+    texts: new Map([['big.txt', '']]),
+  });
+  const session = await joined(engine);
+  const lineA = 'あ'.repeat(199);
+  const lineB = 'い'.repeat(199);
+  fromRoom(engine, 'big.txt', `${Array.from({ length: 30 }, () => lineA).join('\n')}\n`);
+  await session.waitForChange({ timeoutMs: 100 });
+  fromRoom(engine, 'big.txt', `${Array.from({ length: 30 }, () => lineB).join('\n')}\n`);
+  const report = await session.waitForChange({ timeoutMs: 100 });
+  const change = report.changes[0];
+  assert.ok(change !== undefined);
+  assert.equal(change.truncated, true);
+  const hunkBytes = change.hunk.reduce((sum, line) => sum + Buffer.byteLength(line, 'utf8') + 1, 0);
+  assert.ok(hunkBytes <= 16 * 1024, `one hunk carried ${hunkBytes} bytes, over the report bound`);
+});

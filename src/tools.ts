@@ -95,8 +95,21 @@ function optionalInteger(args: Readonly<Record<string, unknown>>, name: string):
   return typeof value === 'number' ? value : undefined;
 }
 
+/**
+ * A value a fallback chain can use, or `undefined` when it names nothing: an unset variable
+ * and a blank one are the same absence, and a blank argument falls through the same way
+ * rather than refusing a session over an empty string.
+ */
+function namedText(value: string | undefined): string | undefined {
+  return value !== undefined && value.trim() !== '' ? value : undefined;
+}
+
 function displayName(args: Readonly<Record<string, unknown>>, env: Environment): string {
-  return optionalText(args, 'display_name') ?? env[DISPLAY_NAME_VARIABLE] ?? DEFAULT_DISPLAY_NAME;
+  return (
+    namedText(optionalText(args, 'display_name')) ??
+    namedText(env[DISPLAY_NAME_VARIABLE]) ??
+    DEFAULT_DISPLAY_NAME
+  );
 }
 
 function seatName(args: Readonly<Record<string, unknown>>, env: Environment): string | CallToolResult {
@@ -191,7 +204,7 @@ function hostTool(session: Session, env: Environment): ToolDefinition {
       const folder = argText(args, 'folder');
       const problem = await folderProblem(folder);
       if (problem !== undefined) return failure(problem);
-      const serverUrl = optionalText(args, 'server_url') ?? env[SERVER_URL_VARIABLE];
+      const serverUrl = namedText(optionalText(args, 'server_url')) ?? namedText(env[SERVER_URL_VARIABLE]);
       const name = seatName(args, env);
       if (typeof name !== 'string') return name;
       const hosted = await session.host({

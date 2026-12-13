@@ -14,7 +14,7 @@ export function pageLink(wireInvite: string): string {
     return wireInvite;
   }
   const scheme = PAGE_SCHEME.get(url.protocol);
-  if (scheme === undefined) return wireInvite;
+  if (scheme === undefined || url.username !== '' || url.password !== '') return wireInvite;
   const path = url.pathname.replace(/\/+$/, '');
   if (!path.endsWith(ENDPOINT_PATH)) return wireInvite;
   const room = url.searchParams.get('room');

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import test, { type TestContext } from 'node:test';
+
+import { parseLine } from '../src/jsonrpc.ts';
+import { serve } from '../src/stdio.ts';
+import type { Server } from '../src/server.ts';
 
 import { ENTRY, StdioServer, assertMessagesOnly } from './helpers/stdio-client.ts';
 import { put, remove, scratch } from './helpers/scratch.ts';
@@ -440,4 +445,49 @@ test('two waits in flight at once, with a notification beside them, leave stdout
   const messages = assertMessagesOnly(server.rawStdout());
   assert.equal(messages.length, 7, server.report());
   await server.close();
+});
+
+test('a broken input stream still settles in-flight work before serve returns', async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  let settled = false;
+  let closedHook = false;
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fake = {
+    notify: () => undefined,
+    answer: async (request: { readonly id: number }) => {
+      await gate;
+      settled = true;
+      return { jsonrpc: '2.0' as const, id: request.id, result: {} };
+    },
+  } as unknown as Server;
+  const served = serve(fake, {
+    input,
+    output,
+    diagnostic: () => undefined,
+    onClosed: () => {
+      closedHook = true;
+      release();
+    },
+  });
+  input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' })}\n`);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const failure = assert.rejects(served, /boom-input/);
+  input.emit('error', new Error('boom-input'));
+  await failure;
+  assert.equal(closedHook, true, 'onClosed never ran for the broken stream');
+  assert.equal(settled, true, 'serve returned while the in-flight task was still running');
+});
+
+test('an unsolicited response is diagnosed without echoing its result', () => {
+  const parsed = parseLine(
+    JSON.stringify({ jsonrpc: '2.0', id: 9, result: 'ws://room.example/session#k=secret-value' }),
+  );
+  assert.equal(parsed.kind, 'unsolicited');
+  if (parsed.kind === 'unsolicited') {
+    assert.ok(!parsed.reason.includes('secret-value'), parsed.reason);
+  }
 });

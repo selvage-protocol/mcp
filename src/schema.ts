@@ -42,6 +42,11 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
       throw new SchemaError(`${where} uses "${key}", which this server does not validate`);
     }
   }
+  for (const word of ['$schema', 'title', 'description']) {
+    if (schema[word] !== undefined && typeof schema[word] !== 'string') {
+      throw new SchemaError(`${where} has a "${word}" that is not a string`);
+    }
+  }
   const type = schema['type'];
   const listed = type === undefined ? [] : Array.isArray(type) ? type : [type];
   if (type !== undefined) {
