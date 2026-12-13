@@ -3,7 +3,7 @@ import type { JsonRpcMessage } from './jsonrpc.ts';
 import type { Server } from './server.ts';
 import type { Readable, Writable } from 'node:stream';
 
-export const MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024;
+const MAX_STDIO_LINE_BYTES = 16 * 1024 * 1024;
 
 export class LineReader {
   private pending: string[] = [];
@@ -90,7 +90,7 @@ class StreamWriter {
   }
 }
 
-export interface TransportIO {
+interface TransportIO {
   readonly input: Readable;
   readonly output: Writable;
   readonly diagnostic: (message: string) => void;
@@ -147,7 +147,7 @@ export async function serve(server: Server, io: TransportIO): Promise<void> {
         run(() => handleLine(line));
       },
       (bytes) => {
-        io.diagnostic(`dropping a line of ${bytes} bytes with no newline past the bound`);
+        io.diagnostic(`dropping a line of ${bytes} bytes past the bound`);
         run(() =>
           writer.write(
             errorResponse(undefined, {

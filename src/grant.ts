@@ -21,7 +21,7 @@ import type {
 
 export type GrantCut = ListingCut;
 
-export interface GrantEnumeration {
+interface GrantEnumeration {
   readonly paths: string[];
   readonly cut: GrantCut | undefined;
 }
@@ -29,9 +29,9 @@ export interface GrantEnumeration {
 const IGNORE_FILE = '.gitignore';
 const EXCLUDE_FILE = 'exclude';
 
-export type DirectoryReader = (dir: string) => Promise<readonly WalkEntry[] | undefined>;
+type DirectoryReader = (dir: string) => Promise<readonly WalkEntry[] | undefined>;
 
-export function fileSystemSource(list: DirectoryReader = listDirectory): ListingWalkSource<string> {
+function fileSystemSource(list: DirectoryReader = listDirectory): ListingWalkSource<string> {
   return {
     platform: hostPlatform(),
     entries: list,
@@ -42,7 +42,7 @@ export function fileSystemSource(list: DirectoryReader = listDirectory): Listing
   };
 }
 
-export const FILE_SYSTEM_SOURCE: ListingWalkSource<string> = fileSystemSource();
+const FILE_SYSTEM_SOURCE: ListingWalkSource<string> = fileSystemSource();
 
 export async function enumerateGrant(
   root: string,
@@ -156,6 +156,19 @@ const PINNED_STEPS = existsSync('/proc/self/fd');
 // Known gap: a mount point under the root looks like a plain directory here.
 // st_dev is not compared at each step.
 export async function readGrantedFile(root: string, path: string): Promise<GrantedRead> {
+  return withLeaf(root, path, (name, sources) => readLeaf(name, sources, path));
+}
+
+/**
+ * One granted file's leaf, reached through the governing directory, or why it is not reached:
+ * the shared clamp a read and a write both resolve their path through, differing only in what
+ * the leaf operation does once the directory has accepted the name.
+ */
+async function withLeaf<T>(
+  root: string,
+  path: string,
+  use: (name: string, sources: readonly IgnoreSource[]) => Promise<T>,
+): Promise<T | Refused> {
   if (!isGrantedPath(path)) {
     return refused('not-granted');
   }
@@ -172,7 +185,7 @@ export async function readGrantedFile(root: string, path: string): Promise<Grant
     if (!holdsName(directory.entries, leaf)) {
       return refused('missing');
     }
-    return await readLeaf(join(directory.path, leaf), directory.sources, path);
+    return await use(join(directory.path, leaf), directory.sources);
   }
   const directory = await openGoverning(root, segments);
   if ('kind' in directory) {
@@ -182,7 +195,7 @@ export async function readGrantedFile(root: string, path: string): Promise<Grant
     if (!holdsName(directory.entries, leaf)) {
       return refused('missing');
     }
-    return await readLeaf(inside(directory.handle, leaf), directory.sources, path);
+    return await use(inside(directory.handle, leaf), directory.sources);
   } finally {
     await directory.handle.close().catch(() => undefined);
   }
@@ -194,43 +207,14 @@ function refused(cause: GrantRefusal): Refused {
   return { kind: 'refused', cause };
 }
 
-export type GrantedWrite = { readonly kind: 'written' } | Refused;
+type GrantedWrite = { readonly kind: 'written' } | Refused;
 
 export async function writeGrantedFile(
   root: string,
   path: string,
   text: string,
 ): Promise<GrantedWrite> {
-  if (!isGrantedPath(path)) {
-    return refused('not-granted');
-  }
-  const segments = path.split('/');
-  const leaf = segments.pop();
-  if (leaf === undefined) {
-    return refused('not-granted');
-  }
-  if (!PINNED_STEPS) {
-    const directory = await walkGoverning(root, segments);
-    if ('kind' in directory) {
-      return directory;
-    }
-    if (!holdsName(directory.entries, leaf)) {
-      return refused('missing');
-    }
-    return await writeLeaf(join(directory.path, leaf), directory.sources, path, text);
-  }
-  const directory = await openGoverning(root, segments);
-  if ('kind' in directory) {
-    return directory;
-  }
-  try {
-    if (!holdsName(directory.entries, leaf)) {
-      return refused('missing');
-    }
-    return await writeLeaf(inside(directory.handle, leaf), directory.sources, path, text);
-  } finally {
-    await directory.handle.close().catch(() => undefined);
-  }
+  return withLeaf(root, path, (name, sources) => writeLeaf(name, sources, path, text));
 }
 
 async function writeLeaf(

@@ -100,11 +100,15 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     return false;
   };
 
-  const send = (client: Client, name: string, params: unknown): void => {
-    const payload = JSON.stringify({ v: WIRE_VERSION, event: name, params });
-    if (!overQueue(client, Buffer.byteLength(payload))) {
+  /** Sends one text payload to a peer, or ends it when the queue bound would pass. */
+  const transmit = (client: Client, payload: string): void => {
+    if (!overQueue(client, Buffer.byteLength(payload, 'utf8'))) {
       client.socket.send(payload);
     }
+  };
+
+  const send = (client: Client, name: string, params: unknown): void => {
+    transmit(client, JSON.stringify({ v: WIRE_VERSION, event: name, params }));
   };
 
   const alert = (client: Client, codeName: string, message: string): void => {
@@ -123,20 +127,18 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     error?: { code: string; message: string },
   ): void => {
     const body = error === undefined ? { result: result ?? {} } : { error };
-    const payload = JSON.stringify({ v: WIRE_VERSION, id, ...body });
-    if (!overQueue(client, Buffer.byteLength(payload))) {
-      client.socket.send(payload);
-    }
+    transmit(client, JSON.stringify({ v: WIRE_VERSION, id, ...body }));
   };
 
   const broadcast = (room: Room, name: string, params: unknown, except?: string): void => {
+    const payload = JSON.stringify({ v: WIRE_VERSION, event: name, params });
     for (const peerId of room.peers) {
       if (peerId === except) {
         continue;
       }
       const client = clients.get(peerId);
       if (client !== undefined) {
-        send(client, name, params);
+        transmit(client, payload);
       }
     }
   };
@@ -164,6 +166,9 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }, ROOM_GRACE_MS);
   };
 
+  const roomOf = (client: Client): Room | undefined =>
+    client.roomId === undefined ? undefined : rooms.get(client.roomId);
+
   const depart = (client: Client): void => {
     if (client.helloTimer !== undefined) {
       clearTimeout(client.helloTimer);
@@ -172,7 +177,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     if (!clients.delete(client.id)) {
       return;
     }
-    const room = rooms.get(client.roomId ?? '');
+    const room = roomOf(client);
     if (room === undefined) {
       return;
     }
@@ -194,29 +199,34 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     return trimmed;
   };
 
+  const parseEnvelope = (text: string): Record<string, unknown> | undefined => {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      return isRecord(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const paramsOf = (message: Record<string, unknown>): Record<string, unknown> =>
+    isRecord(message.params) ? message.params : {};
+
   const hello = (
     client: Client,
     text: string,
     room: string | undefined,
     token: string | undefined,
   ): void => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
+    const message = parseEnvelope(text);
+    if (message === undefined) {
       refuse(client, code.badMessage, 'not a session envelope');
       return;
     }
-    if (!isRecord(parsed)) {
-      refuse(client, code.badMessage, 'not a session envelope');
-      return;
-    }
-    const message = parsed;
     if (message.method !== 'session.hello') {
       refuse(client, code.helloRequired, 'the first method must be session.hello');
       return;
     }
-    const params = isRecord(message.params) ? message.params : {};
+    const params = paramsOf(message);
     const displayName = validDisplayName(params['display_name']);
     if (displayName === undefined) {
       refuse(
@@ -276,24 +286,17 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
   };
 
   const request = (client: Client, text: string): void => {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
+    const message = parseEnvelope(text);
+    if (message === undefined) {
       alert(client, code.badMessage, 'not a session envelope');
       return;
     }
-    if (!isRecord(parsed)) {
-      alert(client, code.badMessage, 'not a session envelope');
-      return;
-    }
-    const message = parsed;
     const id = typeof message.id === 'number' ? Math.trunc(message.id) : undefined;
     if (id === undefined) {
       alert(client, code.badMessage, 'a request needs an id');
       return;
     }
-    const room = rooms.get(client.roomId ?? '');
+    const room = roomOf(client);
     if (message.method === 'session.hello') {
       respond(client, id, undefined, {
         code: code.alreadySeated,
@@ -302,7 +305,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       return;
     }
     if (message.method === 'session.rename') {
-      const params = isRecord(message.params) ? message.params : {};
+      const params = paramsOf(message);
       const displayName = validDisplayName(params['display_name']);
       if (displayName === undefined) {
         respond(client, id, undefined, {
@@ -330,7 +333,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
   };
 
   const relay = (from: Client, data: RawData): void => {
-    const room = rooms.get(from.roomId ?? '');
+    const room = roomOf(from);
     if (room === undefined) {
       return;
     }

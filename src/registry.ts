@@ -1,19 +1,19 @@
 import { SchemaError, checkInputSchema, validate } from './schema.ts';
 import type { JsonSchema } from './schema.ts';
 
-export interface TextContent {
+interface TextContent {
   readonly type: 'text';
   readonly text: string;
 }
 
-export type ContentBlock = TextContent;
+type ContentBlock = TextContent;
 
 export interface CallToolResult {
   readonly content: readonly ContentBlock[];
   readonly isError?: boolean;
 }
 
-export type ToolHandler = (
+type ToolHandler = (
   args: Readonly<Record<string, unknown>>,
 ) => CallToolResult | Promise<CallToolResult>;
 
@@ -30,7 +30,7 @@ export interface ToolDescription {
   readonly inputSchema: JsonSchema;
 }
 
-export type ToolCallOutcome =
+type ToolCallOutcome =
   | { readonly kind: 'called'; readonly result: CallToolResult }
   | { readonly kind: 'unknownTool' }
   | { readonly kind: 'invalidArguments'; readonly problems: readonly string[] }

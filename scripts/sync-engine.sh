@@ -1,4 +1,17 @@
 #!/usr/bin/env bash
+#
+# The sync engine and the bridge in `vendor/` are vendored, not authored here: the canonical
+# copies live in the VS Code client (`selvage-protocol/vscode_client`, its `src/engine` and
+# `src/bridge`). This repository is an adapter — the server takes part in a session by driving the
+# engine that already speaks the wire, so it is copied rather than written a second time.
+#
+#   scripts/sync-engine.sh [path-to-vscode_client-checkout] [ref]
+#
+# The default source is the sibling checkout `../vscode_client`, and the default ref is that
+# checkout's *published* tree — `refs/remotes/origin/main`, else `main`, else `HEAD`. The
+# published ref rather than the working tree avoids copying unfinished edits. The public
+# copy-contract job compares explicit committed revisions (see README.md). This script copies
+# that tree into vendor/ and reports the source and revision it copied from.
 set -euo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,19 +59,9 @@ for part in engine bridge; do
 done
 
 for part in engine bridge; do
-  mkdir -p "$here/vendor/$part"
+  # A module the source has retired must go too, or the copy drifts by addition.
   rm -rf "$here/vendor/$part"
   cp -a "$scratch/src/$part" "$here/vendor/$part"
 done
 
-status=0
-for part in engine bridge; do
-  if ! diff -r "$scratch/src/$part" "$here/vendor/$part"; then
-    printf 'vendor/%s differs from %s/src/%s\n' "$part" "$source_dir" "$part" >&2
-    status=1
-  fi
-done
-if [[ $status -eq 0 ]]; then
-  printf 'vendor/ is %s at %s\n' "$source_dir" "$(git -C "$source_dir" rev-parse --short "$ref")"
-fi
-exit "$status"
+printf 'vendor/ is %s at %s\n' "$source_dir" "$(git -C "$source_dir" rev-parse --short "$ref")"

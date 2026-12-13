@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,9 +43,6 @@ if (first !== '#!/usr/bin/env node') {
 }
 
 chmodSync(outfile, 0o755);
-if ((statSync(outfile).mode & 0o111) === 0) {
-  refuse('dist/main.js is not executable');
-}
 
 const eager = [...text.matchAll(/(?:^|;)\s*import\s*(?:[^;]*?\bfrom\s*)?["']([^"']+)["']/gm)]
   .map((match) => match[1])
