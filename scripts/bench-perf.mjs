@@ -39,10 +39,6 @@ class StubEngine {
     };
   }
 
-  appliedRole() {
-    return 'guest';
-  }
-
   grantedPaths() {
     return [PATH];
   }
@@ -60,39 +56,9 @@ class StubEngine {
     return path === PATH ? doc : '';
   }
 
-  has(path) {
-    return path === PATH;
-  }
-
   on() {
     return () => undefined;
   }
-
-  inviteUrl() {
-    return undefined;
-  }
-
-  async disconnect() {}
-
-  async closeRoom() {
-    return false;
-  }
-
-  async rename() {}
-
-  async grant() {}
-
-  async open() {}
-
-  async close() {}
-
-  insert() {}
-
-  delete() {}
-
-  setSelection() {}
-
-  setAwareness() {}
 }
 
 const engine = new StubEngine();
@@ -127,6 +93,7 @@ assert.ok(rows.every((row) => row.peerId === 'self' || row.aware), 'every remote
 for (let at = 0; at < WARMUP; at += 1) {
   session.participants();
 }
+const textCallsAtStart = engine.textCalls;
 const samples = [];
 for (let at = 0; at < SAMPLES; at += 1) {
   const started = performance.now();
@@ -142,4 +109,4 @@ console.log(
     `median ${medianMs.toFixed(3)} ms per participants() call ` +
     `(min ${samples[0].toFixed(3)} ms, max ${samples[samples.length - 1].toFixed(3)} ms, ${SAMPLES} calls)`,
 );
-console.log(`engine.text(path) calls during the run: ${engine.textCalls}`);
+console.log(`engine.text(path) calls during the timed run: ${engine.textCalls - textCallsAtStart}`);

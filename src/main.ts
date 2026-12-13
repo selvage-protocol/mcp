@@ -70,7 +70,6 @@ async function leaving(session: LiveSession): Promise<void> {
 }
 
 async function lastWords(message: string): Promise<never> {
-  process.exitCode = 1;
   await new Promise<void>((written) => {
     process.stderr.write(`selvage-mcp: ${message}\n`, () => {
       written();

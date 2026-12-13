@@ -1,4 +1,4 @@
-export type RequestId = string | number;
+type RequestId = string | number;
 
 export interface JsonRpcRequest {
   readonly jsonrpc: '2.0';
@@ -13,19 +13,19 @@ export interface JsonRpcNotification {
   readonly params?: unknown;
 }
 
-export interface JsonRpcError {
+interface JsonRpcError {
   readonly code: number;
   readonly message: string;
   readonly data?: unknown;
 }
 
-export interface JsonRpcResultResponse {
+interface JsonRpcResultResponse {
   readonly jsonrpc: '2.0';
   readonly id: RequestId;
   readonly result: unknown;
 }
 
-export interface JsonRpcErrorResponse {
+interface JsonRpcErrorResponse {
   readonly jsonrpc: '2.0';
   readonly id?: RequestId;
   readonly error: JsonRpcError;
@@ -56,7 +56,7 @@ export function encode(message: JsonRpcMessage): string {
   return `${JSON.stringify(message)}\n`;
 }
 
-export type ParsedLine =
+type ParsedLine =
   | { readonly kind: 'request'; readonly request: JsonRpcRequest }
   | { readonly kind: 'notification'; readonly notification: JsonRpcNotification }
   | { readonly kind: 'unsolicited'; readonly reason: string }

@@ -1,6 +1,5 @@
 import { sessionBase } from '../vendor/engine/index.ts';
-
-const ENDPOINT_PATH = '/session';
+import { ENDPOINT_PATH } from '../vendor/engine/envelope.ts';
 
 const PAGE_SCHEME: ReadonlyMap<string, string> = new Map([
   ['ws:', 'http:'],

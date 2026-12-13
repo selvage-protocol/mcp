@@ -18,7 +18,7 @@ export interface LoggingControl {
   setLevel(level: LogLevel): void;
 }
 
-export interface ActivitySink {
+interface ActivitySink {
   (message: JsonRpcNotification): void;
 }
 

@@ -1,13 +1,13 @@
 import { diff } from '../vendor/bridge/index.ts';
-import type { TextChange } from '../vendor/bridge/index.ts';
+import { hasLoneSurrogate } from '../vendor/bridge/editing.ts';
 
-export const HUNK_CONTEXT_LINES = 3;
+const HUNK_CONTEXT_LINES = 3;
 
 export const MAX_HUNK_LINES = 30;
 
-export const MAX_HUNK_LINE_CHARS = 200;
+const MAX_HUNK_LINE_CHARS = 200;
 
-export interface Hunk {
+interface Hunk {
   readonly lines: readonly string[];
   readonly truncated: boolean;
   readonly refusal?: string;
@@ -65,18 +65,10 @@ function blockLines(text: string): string[] {
 }
 
 export function renderHunk(before: string, after: string): Hunk {
-  let change: TextChange;
-  try {
-    change = diff(before, after);
-  } catch (error: unknown) {
-    if (
-      error instanceof RangeError &&
-      error.message === 'cannot diff text containing an unpaired UTF-16 surrogate'
-    ) {
-      return { lines: [], truncated: false, refusal: 'cannot report text containing an unpaired UTF-16 surrogate' };
-    }
-    throw error;
+  if (hasLoneSurrogate(before) || hasLoneSurrogate(after)) {
+    return { lines: [], truncated: false, refusal: 'cannot report text containing an unpaired UTF-16 surrogate' };
   }
+  const change = diff(before, after);
   if (change.start === change.end && change.text === '') {
     return { lines: [], truncated: false };
   }

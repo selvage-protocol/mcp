@@ -46,19 +46,8 @@ for part in engine bridge; do
 done
 
 for part in engine bridge; do
-  mkdir -p "$here/vendor/$part"
   rm -rf "$here/vendor/$part"
   cp -a "$scratch/src/$part" "$here/vendor/$part"
 done
 
-status=0
-for part in engine bridge; do
-  if ! diff -r "$scratch/src/$part" "$here/vendor/$part"; then
-    printf 'vendor/%s differs from %s/src/%s\n' "$part" "$source_dir" "$part" >&2
-    status=1
-  fi
-done
-if [[ $status -eq 0 ]]; then
-  printf 'vendor/ is %s at %s\n' "$source_dir" "$(git -C "$source_dir" rev-parse --short "$ref")"
-fi
-exit "$status"
+printf 'vendor/ is %s at %s\n' "$source_dir" "$(git -C "$source_dir" rev-parse --short "$ref")"

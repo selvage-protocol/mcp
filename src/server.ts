@@ -10,25 +10,25 @@ import {
 } from './jsonrpc.ts';
 import type { JsonRpcNotification, JsonRpcRequest, JsonRpcResponse } from './jsonrpc.ts';
 import { LOG_LEVELS } from './notify.ts';
-import type { LoggingControl } from './notify.ts';
+import type { LogLevel, LoggingControl } from './notify.ts';
 import { ToolRegistry } from './registry.ts';
 import type { ToolDescription } from './registry.ts';
 
-export const SUPPORTED_PROTOCOL_VERSIONS = [
+const SUPPORTED_PROTOCOL_VERSIONS = [
   '2025-11-25',
   '2025-06-18',
   '2025-03-26',
   '2024-11-05',
 ] as const;
 
-export const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
+const LATEST_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[0];
 
 export interface ServerInfo {
   readonly name: string;
   readonly version: string;
 }
 
-export interface ServerOptions {
+interface ServerOptions {
   readonly serverInfo: ServerInfo;
   readonly registry?: ToolRegistry;
   readonly instructions?: string;
@@ -36,13 +36,13 @@ export interface ServerOptions {
   readonly log?: (message: string) => void;
 }
 
-export type Phase = 'fresh' | 'initializing' | 'ready';
+type Phase = 'fresh' | 'initializing' | 'ready';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function negotiateVersion(requested: string): string {
+function negotiateVersion(requested: string): string {
   return (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)
     ? requested
     : LATEST_PROTOCOL_VERSION;
@@ -103,6 +103,14 @@ export class Server {
     this.log(`ignoring notification ${notification.method}`);
   }
 
+  private invalid(request: JsonRpcRequest, message: string, data?: unknown): JsonRpcResponse {
+    return errorResponse(request.id, {
+      code: INVALID_PARAMS,
+      message,
+      ...(data === undefined ? {} : { data }),
+    });
+  }
+
   private async gated(
     request: JsonRpcRequest,
     work: () => JsonRpcResponse | Promise<JsonRpcResponse>,
@@ -131,18 +139,12 @@ export class Server {
     }
     const requested = read.params['protocolVersion'];
     if (typeof requested !== 'string') {
-      return errorResponse(request.id, {
-        code: INVALID_PARAMS,
-        message: 'Invalid params: "protocolVersion" is missing or is not a string',
-      });
+      return this.invalid(request, 'Invalid params: "protocolVersion" is missing or is not a string');
     }
     for (const name of ['capabilities', 'clientInfo']) {
       const value = read.params[name];
       if (value !== undefined && !isRecord(value)) {
-        return errorResponse(request.id, {
-          code: INVALID_PARAMS,
-          message: `Invalid params: "${name}" is not an object`,
-        });
+        return this.invalid(request, `Invalid params: "${name}" is not an object`);
       }
     }
     this.currentPhase = 'initializing';
@@ -163,13 +165,12 @@ export class Server {
     }
     const cursor = read.params['cursor'];
     if (cursor !== undefined) {
-      return errorResponse(request.id, {
-        code: INVALID_PARAMS,
-        message:
-          typeof cursor === 'string'
-            ? 'Invalid params: this server lists every tool in one page and issued no cursor'
-            : 'Invalid params: "cursor" is not a string',
-      });
+      return this.invalid(
+        request,
+        typeof cursor === 'string'
+          ? 'Invalid params: this server lists every tool in one page and issued no cursor'
+          : 'Invalid params: "cursor" is not a string',
+      );
     }
     const tools: readonly ToolDescription[] = this.registry.list();
     return result(request.id, { tools });
@@ -188,12 +189,9 @@ export class Server {
     }
     const level = read.params['level'];
     if (typeof level !== 'string' || !(LOG_LEVELS as readonly string[]).includes(level)) {
-      return errorResponse(request.id, {
-        code: INVALID_PARAMS,
-        message: `Invalid params: "level" is not one of ${LOG_LEVELS.join(', ')}`,
-      });
+      return this.invalid(request, `Invalid params: "level" is not one of ${LOG_LEVELS.join(', ')}`);
     }
-    this.logging?.setLevel(level as (typeof LOG_LEVELS)[number]);
+    this.logging.setLevel(level as LogLevel);
     return result(request.id, {});
   }
 
@@ -204,17 +202,11 @@ export class Server {
     }
     const name = read.params['name'];
     if (typeof name !== 'string' || name === '') {
-      return errorResponse(request.id, {
-        code: INVALID_PARAMS,
-        message: 'Invalid params: "name" is missing or is not a tool name',
-      });
+      return this.invalid(request, 'Invalid params: "name" is missing or is not a tool name');
     }
     const args = read.params['arguments'];
     if (args !== undefined && !isRecord(args)) {
-      return errorResponse(request.id, {
-        code: INVALID_PARAMS,
-        message: 'Invalid params: "arguments" is not an object',
-      });
+      return this.invalid(request, 'Invalid params: "arguments" is not an object');
     }
     const outcome = await this.registry.call(name, args ?? {});
     switch (outcome.kind) {
@@ -222,16 +214,13 @@ export class Server {
         return result(request.id, outcome.result);
       case 'unknownTool':
         this.log(`refusing an unknown tool: ${name}`);
-        return errorResponse(request.id, {
-          code: INVALID_PARAMS,
-          message: `Invalid params: no tool named "${name}"`,
-        });
+        return this.invalid(request, `Invalid params: no tool named "${name}"`);
       case 'invalidArguments':
-        return errorResponse(request.id, {
-          code: INVALID_PARAMS,
-          message: `Invalid params for "${name}": ${outcome.problems.join('; ')}`,
-          data: { problems: outcome.problems },
-        });
+        return this.invalid(
+          request,
+          `Invalid params for "${name}": ${outcome.problems.join('; ')}`,
+          { problems: outcome.problems },
+        );
       case 'failed':
         this.log(`tool ${name} failed: ${outcome.reason}`);
         return errorResponse(request.id, {

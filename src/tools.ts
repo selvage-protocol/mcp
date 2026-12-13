@@ -7,23 +7,23 @@ import type { JsonSchema } from './schema.ts';
 import { MAX_DISPLAY_NAME_UNITS } from '../vendor/engine/envelope.ts';
 import { MAX_GRANT_PATHS } from '../vendor/bridge/grant.ts';
 
-export const SERVER_URL_VARIABLE = 'SELVAGE_SERVER_URL';
+const SERVER_URL_VARIABLE = 'SELVAGE_SERVER_URL';
 
-export const DISPLAY_NAME_VARIABLE = 'SELVAGE_DISPLAY_NAME';
+const DISPLAY_NAME_VARIABLE = 'SELVAGE_DISPLAY_NAME';
 
-export const NOTIFY_CHANGES_VARIABLE = 'SELVAGE_NOTIFY_CHANGES';
+const NOTIFY_CHANGES_VARIABLE = 'SELVAGE_NOTIFY_CHANGES';
 
-export const DEFAULT_WAIT_MS = 30_000;
+const DEFAULT_WAIT_MS = 30_000;
 
 export const MAX_WAIT_MS = 300_000;
 
-export const DEFAULT_DISPLAY_NAME = 'agent';
+const DEFAULT_DISPLAY_NAME = 'agent';
 
-export const PUBLISH_CURSOR_VARIABLE = 'SELVAGE_PUBLISH_CURSOR';
+const PUBLISH_CURSOR_VARIABLE = 'SELVAGE_PUBLISH_CURSOR';
 
-export const DEFAULT_PATH_LIMIT = 100;
+const DEFAULT_PATH_LIMIT = 100;
 
-export const MAX_PATH_LIMIT = 1000;
+const MAX_PATH_LIMIT = 1000;
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -71,19 +71,12 @@ async function guarded(work: () => Promise<CallToolResult>): Promise<CallToolRes
 }
 
 async function folderProblem(root: string): Promise<string | undefined> {
-  let kind: 'directory' | 'file' | 'absent';
   try {
     const info = await stat(root);
-    kind = info.isDirectory() ? 'directory' : 'file';
+    return info.isDirectory() ? undefined : `${JSON.stringify(root)} is not a folder`;
   } catch {
-    kind = 'absent';
+    return `there is no folder at ${JSON.stringify(root)}`;
   }
-  if (kind === 'directory') {
-    return undefined;
-  }
-  return kind === 'absent'
-    ? `there is no folder at ${JSON.stringify(root)}`
-    : `${JSON.stringify(root)} is not a folder`;
 }
 
 function argText(args: Readonly<Record<string, unknown>>, name: string): string {
@@ -179,6 +172,16 @@ function place(participant: Participant): string {
   return '';
 }
 
+const DISPLAY_NAME_ARGUMENT: JsonSchema = {
+  type: 'string',
+  description: `The name this seat shows in the room. Falls back to the ${DISPLAY_NAME_VARIABLE} variable, then to "${DEFAULT_DISPLAY_NAME}".`,
+};
+
+const PATH_ARGUMENT: JsonSchema = {
+  type: 'string',
+  description: 'A granted path, as list_paths spells it.',
+};
+
 const PUBLISH_CURSOR_ARGUMENT: JsonSchema = {
   type: 'boolean',
   description: `Whether this seat publishes a cursor for the path each read, edit and write touches, so another seat can see which file this agent is working in and where. Off by default; the ${PUBLISH_CURSOR_VARIABLE} variable is the fallback.`,
@@ -204,10 +207,7 @@ function hostTool(session: Session, env: Environment): ToolDefinition {
           type: 'string',
           description: `The Selvage server's address, such as ws://127.0.0.1:8080. Falls back to the ${SERVER_URL_VARIABLE} variable, and with neither this process runs the room's relay instead.`,
         },
-        display_name: {
-          type: 'string',
-          description: `The name this seat shows in the room. Falls back to the ${DISPLAY_NAME_VARIABLE} variable, then to "${DEFAULT_DISPLAY_NAME}".`,
-        },
+        display_name: DISPLAY_NAME_ARGUMENT,
         publish_cursor: PUBLISH_CURSOR_ARGUMENT,
         notify_changes: NOTIFY_CHANGES_ARGUMENT,
       },
@@ -262,10 +262,7 @@ function joinTool(session: Session, env: Environment): ToolDefinition {
           description:
             'Either invite form a host handed out, fragment and all: the page link a person opens (`http(s)://…/`) or the client invite (`ws(s)://…/session`). That fragment is a credential.',
         },
-        display_name: {
-          type: 'string',
-          description: `The name this seat shows in the room. Falls back to the ${DISPLAY_NAME_VARIABLE} variable, then to "${DEFAULT_DISPLAY_NAME}".`,
-        },
+        display_name: DISPLAY_NAME_ARGUMENT,
         publish_cursor: PUBLISH_CURSOR_ARGUMENT,
         notify_changes: NOTIFY_CHANGES_ARGUMENT,
       },
@@ -372,7 +369,7 @@ function listPaths(session: Session, args: Readonly<Record<string, unknown>>): C
     return answer(
       prefix === ''
         ? 'the room granted no paths'
-        : `no granted path starts with ${shownLine(prefix)}`,
+        : `no granted path starts with ${quoted(prefix)}`,
     );
   }
   const shown = matching.slice(0, limit);
@@ -409,7 +406,7 @@ function readFileTool(session: Session): ToolDefinition {
     description:
       "Read one granted path's shared text as the room holds it. Only a path the room's grant names can be read; a path that is not text, or is over the size a session carries, is refused rather than answered. The text is the room's — the host folder's copy where the host is keeping that true — and this tool never reads the disk itself. A guest waits for the room to send the document and is refused if it does not arrive in time.",
     inputSchema: objectSchema(
-      { path: { type: 'string', description: 'A granted path, as list_paths spells it.' } },
+      { path: PATH_ARGUMENT },
       ['path'],
     ),
     async handler(args) {
@@ -421,12 +418,12 @@ function readFileTool(session: Session): ToolDefinition {
   };
 }
 
-function matchCount(hay: string, needle: string): number {
+function matchCount(document: string, needle: string): number {
   let count = 0;
-  let at = hay.indexOf(needle);
+  let at = document.indexOf(needle);
   while (at !== -1) {
     count += 1;
-    at = hay.indexOf(needle, at + 1);
+    at = document.indexOf(needle, at + 1);
   }
   return count;
 }
@@ -435,19 +432,19 @@ type Wanted =
   | { readonly text: string; readonly replacements: number }
   | { readonly refusal: string };
 
-function resentPair(hay: string, old: string, replacement: string): readonly string[] | undefined {
-  if (!hay.includes('\n') || !replacement.includes('\n')) {
+function resentPair(document: string, old: string, replacement: string): readonly string[] | undefined {
+  if (!document.includes('\n') || !replacement.includes('\n')) {
     return undefined;
   }
   const kept = new Set<string>();
-  const lines = hay.split(old).join('').split('\n');
+  const lines = document.split(old).join('').split('\n');
   for (let at = 0; at + 1 < lines.length; at += 1) {
     kept.add(`${lines[at]}\n${lines[at + 1]}`);
   }
   const written = replacement.split('\n');
   for (let at = 0; at + 1 < written.length; at += 1) {
-    const first = written[at] ?? '';
-    const second = written[at + 1] ?? '';
+    const first = written[at];
+    const second = written[at + 1];
     if (first.trim() === '' && second.trim() === '') {
       continue;
     }
@@ -458,19 +455,19 @@ function resentPair(hay: string, old: string, replacement: string): readonly str
   return undefined;
 }
 
-function shownLine(line: string): string {
+function quoted(line: string): string {
   const shown = line.length > 60 ? `${line.slice(0, 60)}…` : line;
   return JSON.stringify(shown);
 }
 
-function wantedText(hay: string, old: string, replacement: string, all: boolean): Wanted {
+function wantedText(document: string, old: string, replacement: string, all: boolean): Wanted {
   if (old === '') {
     return { refusal: '"old_string" is empty: an edit needs the text it should replace' };
   }
-  const occurrences = matchCount(hay, old);
+  const occurrences = matchCount(document, old);
   if (occurrences === 0) {
     return {
-      refusal: `"old_string" does not appear in the document as the room holds it (${hay.length} characters)`,
+      refusal: `"old_string" does not appear in the document as the room holds it (${document.length} characters)`,
     };
   }
   if (occurrences > 1 && !all) {
@@ -478,20 +475,20 @@ function wantedText(hay: string, old: string, replacement: string, all: boolean)
       refusal: `"old_string" appears ${occurrences} times: give a longer, unique "old_string", or set "replace_all": true to replace all ${occurrences}`,
     };
   }
-  const resent = resentPair(hay, old, replacement);
+  const resent = resentPair(document, old, replacement);
   if (resent !== undefined) {
     return {
-      refusal: `"new_string" writes ${shownLine(resent[0])} and ${shownLine(resent[1])} again, which the document already holds: the edit would leave that text in the room twice. Use "write_file" to replace a path's whole text, or give a "new_string" that does not write two lines the document keeps`,
+      refusal: `"new_string" writes ${quoted(resent[0])} and ${quoted(resent[1])} again, which the document already holds: the edit would leave that text in the room twice. Use "write_file" to replace a path's whole text, or give a "new_string" that does not write two lines the document keeps`,
     };
   }
   if (all) {
-    const parts = hay.split(old);
+    const parts = document.split(old);
     const text = parts.join(replacement);
-    return { text, replacements: text === hay ? 0 : parts.length - 1 };
+    return { text, replacements: text === document ? 0 : parts.length - 1 };
   }
-  const at = hay.indexOf(old);
-  const text = hay.slice(0, at) + replacement + hay.slice(at + old.length);
-  return { text, replacements: text === hay ? 0 : 1 };
+  const at = document.indexOf(old);
+  const text = document.slice(0, at) + replacement + document.slice(at + old.length);
+  return { text, replacements: text === document ? 0 : 1 };
 }
 
 function editFileTool(session: Session): ToolDefinition {
@@ -501,7 +498,7 @@ function editFileTool(session: Session): ToolDefinition {
       'Replace "old_string" with "new_string" in one granted path\'s shared text. Refuses, changing nothing, when "old_string" does not appear, when it appears more than once unless "replace_all" is true, and when "new_string" writes two lines the document already holds again: an ambiguous edit is never guessed at, and a piece of the document written a second time through a line-level tool is what "write_file" is for. Only the changed range is published to the room, and a viewer\'s edit is refused. A host\'s own folder follows the room, but this cannot create a file the folder does not already hold.',
     inputSchema: objectSchema(
       {
-        path: { type: 'string', description: 'A granted path, as list_paths spells it.' },
+        path: PATH_ARGUMENT,
         old_string: {
           type: 'string',
           description: 'The exact text to replace, including its whitespace.',
@@ -549,7 +546,7 @@ function writeFileTool(session: Session): ToolDefinition {
       'Replace a granted path\'s whole shared text with "content". This is how a host changes a file its folder already holds: the folder follows the room, but a file the folder does not hold cannot be created, and a path the room did not grant cannot be written at all. A viewer is refused, and text over the size a session carries is refused. Prefer edit_file where a small change is meant.',
     inputSchema: objectSchema(
       {
-        path: { type: 'string', description: 'A granted path, as list_paths spells it.' },
+        path: PATH_ARGUMENT,
         content: { type: 'string', description: 'The whole text the path should hold.' },
       },
       ['path', 'content'],

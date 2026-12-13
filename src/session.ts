@@ -12,7 +12,7 @@ import type { Engine, TextChange } from '../vendor/bridge/index.ts';
 import { hasLoneSurrogate } from '../vendor/bridge/editing.ts';
 import { sessionBase } from '../vendor/engine/index.ts';
 import type { EngineEvent, PeerInfo, Role, SessionInfo } from '../vendor/engine/index.ts';
-import { MAX_HUNK_LINES, positionIndex, renderHunk } from './changes.ts';
+import { positionIndex, renderHunk } from './changes.ts';
 import type { Position } from './changes.ts';
 import { enumerateGrant, readGrantedFile, writeGrantedFile } from './grant.ts';
 import type { GrantCut } from './grant.ts';
@@ -60,7 +60,6 @@ export interface SessionEngine extends Engine {
   disconnect(): Promise<void>;
   closeRoom(): Promise<boolean>;
   rename(displayName: string): Promise<void>;
-  grant(paths: readonly string[]): Promise<void>;
   grantedPaths(): string[];
 }
 
@@ -345,14 +344,13 @@ export class Session {
         masked(address, sentence(error), '[address]'),
       );
     }
-    this.adopt(
-      engine,
-      'host',
+    this.adopt(engine, {
+      mode: 'host',
       root,
-      walked.cut,
-      options.publishCursor === true,
-      options.notifyChanges === true,
-    );
+      cut: walked.cut,
+      publishCursor: options.publishCursor === true,
+      notifyChanges: options.notifyChanges === true,
+    });
     this.relay = relay;
     const invite = engine.inviteUrl();
     if (invite === undefined) {
@@ -383,14 +381,11 @@ export class Session {
     } catch (error: unknown) {
       throw new SessionRefused('join-failed', masked(invite, sentence(error)));
     }
-    this.adopt(
-      engine,
-      'guest',
-      undefined,
-      undefined,
-      options.publishCursor === true,
-      options.notifyChanges === true,
-    );
+    this.adopt(engine, {
+      mode: 'guest',
+      publishCursor: options.publishCursor === true,
+      notifyChanges: options.notifyChanges === true,
+    });
     await this.settleGrant();
     const info = engine.session();
     const paths = this.grantedPaths();
@@ -429,25 +424,13 @@ export class Session {
     const mode = this.mode;
     const relay = this.relay;
     this.relay = undefined;
-    this.stopCursorRenewal();
     const published = this.cursor !== undefined;
-    this.cursor = undefined;
+    this.resetSessionState();
     this.engine = undefined;
     this.mode = undefined;
     this.root = undefined;
     this.cut = undefined;
     this.live = false;
-    this.problems.length = 0;
-    this.seeding.clear();
-    this.writing.clear();
-    this.editing.clear();
-    this.baseline.clear();
-    this.notifyBaseline.clear();
-    this.lastPeers.clear();
-    this.pendingPeers = false;
-    this.pendingListing = false;
-    this.notifyLastAt.clear();
-    this.notifyWindow = [];
     this.notifyEnabled = false;
     this.endWaits();
     try {
@@ -576,7 +559,7 @@ export class Session {
         }, WAIT_SETTLE_MS);
       };
       const deadline = setTimeout(() => {
-        check(() => ({ ...this.summary(watch ?? this.defaultWatch(), true, false), timeoutMs: options.timeoutMs }));
+        check(() => this.summary(watch ?? this.defaultWatch(), true, false, options.timeoutMs));
       }, options.timeoutMs);
       const end = (): void => {
         finish(this.endedReport(watched));
@@ -628,9 +611,7 @@ export class Session {
         `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`,
       );
     }
-    if (!isGrantedPath(path)) {
-      throw new SessionRefused('not-granted', `${JSON.stringify(path)} is not a path the grant names`);
-    }
+    this.assertGrantPath(path);
     await engine.open(path);
     let wanted: string;
     let caret: number | undefined;
@@ -686,35 +667,42 @@ export class Session {
 
   private adopt(
     engine: SessionEngine,
-    mode: Mode,
-    root: string | undefined,
-    cut: GrantCut | undefined,
-    publishCursor: boolean,
-    notifyChanges: boolean,
+    state: {
+      readonly mode: Mode;
+      readonly root?: string;
+      readonly cut?: GrantCut;
+      readonly publishCursor: boolean;
+      readonly notifyChanges: boolean;
+    },
   ): void {
+    this.resetSessionState();
     this.engine = engine;
-    this.mode = mode;
-    this.root = root;
-    this.cut = cut;
+    this.mode = state.mode;
+    this.root = state.root;
+    this.cut = state.cut;
     this.live = true;
+    this.cursorEnabled = state.publishCursor;
+    this.notifyEnabled = state.notifyChanges;
+    this.lastPeers = new Map(engine.session().peers.map((peer) => [peer.peer_id, peer.display_name]));
+    engine.on((event) => {
+      this.noteEvent(event);
+    });
+  }
+
+  private resetSessionState(): void {
     this.problems.length = 0;
     this.seeding.clear();
     this.writing.clear();
     this.editing.clear();
     this.stopCursorRenewal();
-    this.cursorEnabled = publishCursor;
     this.cursor = undefined;
     this.baseline.clear();
     this.notifyBaseline.clear();
+    this.lastPeers.clear();
     this.pendingPeers = false;
     this.pendingListing = false;
     this.notifyLastAt.clear();
     this.notifyWindow = [];
-    this.notifyEnabled = notifyChanges;
-    this.lastPeers = new Map(engine.session().peers.map((peer) => [peer.peer_id, peer.display_name]));
-    engine.on((event) => {
-      this.noteEvent(event);
-    });
   }
 
   private showCursor(path: string, at: number): void {
@@ -752,12 +740,16 @@ export class Session {
     }
   }
 
+  private roomRenewMs(): number | undefined {
+    const room = this.engine?.session().keepalive.awareness_renew_ms;
+    return typeof room === 'number' && room > 0 ? room : undefined;
+  }
+
   private renewalMs(): number {
     if (this.cursorRenewMs !== undefined) {
       return this.cursorRenewMs;
     }
-    const room = this.engine?.session().keepalive.awareness_renew_ms;
-    return typeof room === 'number' && room > 0 ? room : DEFAULT_CURSOR_RENEW_MS;
+    return this.roomRenewMs() ?? DEFAULT_CURSOR_RENEW_MS;
   }
 
   private requireLive(what: string): SessionEngine {
@@ -968,8 +960,8 @@ export class Session {
   }
 
   private seatWaitMs(): number {
-    const renew = this.engine?.session().keepalive.awareness_renew_ms;
-    return typeof renew === 'number' && renew > 0 ? renew + SEAT_MARGIN_MS : this.documentWaitMs;
+    const renew = this.roomRenewMs();
+    return renew === undefined ? this.documentWaitMs : renew + SEAT_MARGIN_MS;
   }
 
   private async keepWorkingCopy(path: string, text: string): Promise<EditOutcome['disk']> {
@@ -998,10 +990,14 @@ export class Session {
     });
   }
 
-  private assertShared(path: string): void {
+  private assertGrantPath(path: string): void {
     if (!isGrantedPath(path)) {
       throw new SessionRefused('not-granted', `${JSON.stringify(path)} is not a path the grant names`);
     }
+  }
+
+  private assertShared(path: string): void {
+    this.assertGrantPath(path);
     if (!this.grantedPaths().includes(path)) {
       throw new SessionRefused(
         'not-granted',
@@ -1111,7 +1107,7 @@ export class Session {
     }
     this.notifyLastAt.set(path, now);
     this.notifyWindow.push(now);
-    notify({ kind: 'document', path, length, hunk: hunk.slice(0, MAX_HUNK_LINES), truncated, appeared });
+    notify({ kind: 'document', path, length, hunk, truncated, appeared });
   }
 
   private recordPeers(peers: readonly PeerInfo[]): void {
@@ -1176,18 +1172,14 @@ export class Session {
     if (listing) {
       this.pendingListing = false;
     }
-    return {
+    return this.emptyReport(watched, {
       changes,
       peersChanged: peers,
       listingChanged: listing,
-      timedOut: false,
-      ended: false,
       omitted,
-      watched: watched.length,
       documents: info.documents.length,
       participants: participantCount(info),
-      timeoutMs: 0,
-    };
+    });
   }
 
   private changeFor(path: string, engine: SessionEngine): PathChange | undefined {
@@ -1221,20 +1213,30 @@ export class Session {
     ];
   }
 
-  private summary(watched: readonly string[], timedOut: boolean, ended: boolean): WaitReport {
-    const engine = this.requireLive('waiting for a change');
-    const info = engine.session();
+  private summary(watched: readonly string[], timedOut: boolean, ended: boolean, timeoutMs = 0): WaitReport {
+    const info = this.requireLive('waiting for a change').session();
+    return this.emptyReport(watched, {
+      timedOut,
+      ended,
+      documents: info.documents.length,
+      participants: participantCount(info),
+      timeoutMs,
+    });
+  }
+
+  private emptyReport(watched: readonly string[], over: Partial<WaitReport> = {}): WaitReport {
     return {
       changes: [],
       peersChanged: false,
       listingChanged: false,
-      timedOut,
-      ended,
+      timedOut: false,
+      ended: false,
       omitted: 0,
       watched: watched.length,
-      documents: info.documents.length,
-      participants: participantCount(info),
+      documents: 0,
+      participants: 0,
       timeoutMs: 0,
+      ...over,
     };
   }
 
@@ -1252,18 +1254,7 @@ export class Session {
   }
 
   private endedReport(watched: readonly string[]): WaitReport {
-    return {
-      changes: [],
-      peersChanged: false,
-      listingChanged: false,
-      timedOut: false,
-      ended: true,
-      omitted: 0,
-      watched: watched.length,
-      documents: 0,
-      participants: 0,
-      timeoutMs: 0,
-    };
+    return this.emptyReport(watched, { ended: true });
   }
 
   private note(path: string | undefined, cause: SessionRefusal, message: string): void {
@@ -1278,7 +1269,7 @@ const POLL_MS = 20;
 
 const WAIT_SETTLE_MS = 50;
 
-export const MAX_REPORT_BYTES = 16 * 1024;
+const MAX_REPORT_BYTES = 16 * 1024;
 
 const NOTIFY_PER_PATH_MS = 500;
 
@@ -1348,7 +1339,6 @@ function sentence(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Invite fragments are room keys. Strip them from errors that may be logged.
 function masked(secret: string, text: string, placeholder = '[invite]'): string {
   return secret === '' ? text : text.split(secret).join(placeholder);
 }

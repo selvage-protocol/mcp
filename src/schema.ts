@@ -10,16 +10,7 @@ export interface JsonSchema {
   readonly enum?: readonly unknown[];
 }
 
-export type JsonSchemaType =
-  | 'object'
-  | 'array'
-  | 'string'
-  | 'number'
-  | 'integer'
-  | 'boolean'
-  | 'null';
-
-const TYPES: readonly JsonSchemaType[] = [
+const TYPES = [
   'object',
   'array',
   'string',
@@ -27,7 +18,9 @@ const TYPES: readonly JsonSchemaType[] = [
   'integer',
   'boolean',
   'null',
-];
+] as const;
+
+type JsonSchemaType = (typeof TYPES)[number];
 
 const KEYWORDS = [
   '$schema',
@@ -39,7 +32,7 @@ const KEYWORDS = [
   'additionalProperties',
   'items',
   'enum',
-] as const;
+] as const satisfies readonly (keyof JsonSchema)[];
 
 export class SchemaError extends Error {
   constructor(message: string) {
@@ -86,8 +79,7 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
       }
     }
   }
-  const types: readonly JsonSchemaType[] =
-    type === undefined ? [] : Array.isArray(type) ? type : [type];
+  const types = typesOf(schema as JsonSchema);
 
   const properties = schema['properties'];
   const required = schema['required'];
@@ -108,7 +100,7 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
       throw new SchemaError(`${where} has a "properties" that is not an object`);
     }
     for (const [name, sub] of Object.entries(properties)) {
-      checkSchema(sub, at === '' ? name : `${at}.${name}`);
+      checkSchema(sub, join(at, name));
     }
   }
   if (required !== undefined) {

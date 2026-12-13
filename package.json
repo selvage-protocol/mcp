@@ -26,7 +26,8 @@
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
-    "test:e2e": "node --test test/e2e/*.test.ts"
+    "test:e2e": "node --test test/e2e/*.test.ts",
+    "bench": "node scripts/bench-perf.mjs"
   },
   "dependencies": {
     "lib0": "0.2.121",
