@@ -1,20 +1,4 @@
 #!/usr/bin/env bash
-#
-# Puts a real `selvaged` in a directory and prints the path of the binary:
-#
-#   SELVAGE_SELVAGED=$(scripts/fetch-selvaged.sh) npm run test:e2e
-#
-# The binary comes out of the published image `ghcr.io/selvage-protocol/selvaged`, read from the
-# registry anonymously the way `docker pull` reads it. That image is a static binary on `scratch`,
-# so the file it holds runs directly: no container, no Rust toolchain, no cargo cache, and a
-# second of network instead of a build.
-#
-# The tag names the release *and* the commit it was built from, so the bytes cannot move under the
-# moving `<version>` alias; every layer is checked against the digest its own manifest carries,
-# and the binary has to print the version the tag names. A bump is an edit to the constants below.
-#
-# The destination defaults to this checkout's `.tmp/selvaged` — never `/tmp`, which is RAM-backed
-# on some hosts.
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -39,7 +23,6 @@ work=$dest/.fetch
 rm -rf "$work"
 mkdir -p "$work/rootfs"
 
-# An anonymous pull token: the package is public, so nothing here is a credential.
 token=$(curl -fsS "$registry/token?scope=repository:$image:pull&service=ghcr.io" |
   python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')
 

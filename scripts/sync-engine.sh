@@ -1,24 +1,8 @@
 #!/usr/bin/env bash
-#
-# The sync engine and the bridge in `vendor/` are vendored, not authored here: the canonical
-# copies live in the VS Code client (`selvage-protocol/vscode_client`, its `src/engine` and
-# `src/bridge`). This repository is an adapter — the server takes part in a session by driving the
-# engine that already speaks the wire, so it is copied rather than written a second time.
-#
-#   scripts/sync-engine.sh [path-to-vscode_client-checkout] [ref]
-#
-# The default source is the sibling checkout `../vscode_client`, and the default ref is that
-# checkout's *published* tree — `refs/remotes/origin/main`, else `main`, else `HEAD`. The
-# published ref rather than the working tree avoids copying unfinished edits. The public
-# copy-contract job compares explicit committed revisions (see README.md). This script copies
-# and then reports the difference, so a run either
-# brings `vendor/` into agreement or says what it could not.
 set -euo pipefail
 
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The sibling checkout is next to this repository; a repository checked out under another one's
-# `.worktrees/` has it two directories further up.
 source_dir="${1:-}"
 if [[ -z "$source_dir" ]]; then
   for candidate in "$here/../vscode_client" "$here/../../../vscode_client"; do
@@ -48,7 +32,6 @@ if [[ -z "$ref" ]]; then
   exit 1
 fi
 
-# `/tmp` is RAM-backed on some hosts; keep the scratch inside the checkout.
 export TMPDIR="$here/.tmp"
 mkdir -p "$TMPDIR"
 scratch="$(mktemp -d "$TMPDIR/sync-engine.XXXXXX")"
@@ -64,7 +47,6 @@ done
 
 for part in engine bridge; do
   mkdir -p "$here/vendor/$part"
-  # A module the source has retired must go too, or the copy drifts by addition.
   rm -rf "$here/vendor/$part"
   cp -a "$scratch/src/$part" "$here/vendor/$part"
 done

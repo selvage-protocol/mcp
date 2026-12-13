@@ -1,11 +1,3 @@
-/**
- * The rewrite `session_host` relies on: a client invite read back as the page link a person opens.
- *
- * The page link's shape is the thing a real session got wrong — a person was handed the client
- * form and the browser refused it — so every case here is read through the browser client's own
- * decision (`test/helpers/page-link.ts`), never by string prefix alone.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -37,8 +29,6 @@ test('a client invite reads back as the page link that opens the same room', () 
   assert.equal(read.token, 'tok-1');
   assert.equal(read.invite.roomKey.length, 32);
   assert.equal(read.invite.hostKey.length, 32);
-  // The page's root, not the endpoint: a request for the endpoint is a file the page server does
-  // not hold (`reference_server/crates/selvaged/src/page.rs`), so this is the half that broke.
   assert.equal(new URL(page).pathname, '/');
   assert.ok(!new URL(page).pathname.endsWith('/session'));
 });
@@ -57,7 +47,7 @@ test('plaintext stays plaintext: a ws:// invite reads back as an http:// page', 
 });
 
 test('the query keeps a value’s own encoding, and the fragment travels whole', () => {
-  const room = 'room%2B1%2F2'; // `+` and `/`, percent-encoded as §5.1 writes them.
+  const room = 'room%2B1%2F2';
   const page = pageLink(wire('room.example', room));
   assert.ok(page.includes(`room=${room}`), page);
   assert.ok(page.endsWith(KEYS), page);
@@ -71,7 +61,5 @@ test('a link with no fragment is still a client invite but no page a client woul
   const fragmentless = `wss://room.example/session?room=room-1&token=tok-1`;
   const page = pageLink(fragmentless);
   assert.equal(page, 'https://room.example/?room=room-1&token=tok-1');
-  // The rewrite keeps what it was given: with no fragment there is no key, so the client refuses
-  // it — which is the refusal a truncated link should get, and the rewrite never invents a key.
   assert.equal(clientAcceptsPageLink(page), undefined);
 });

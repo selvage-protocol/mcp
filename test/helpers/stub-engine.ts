@@ -1,13 +1,3 @@
-/**
- * A session engine that is only what these tests decide it is: a room's facts in fields, every
- * call the adapter makes in `calls`, and events the test fires by hand.
- *
- * It is not a second implementation of the engine — nothing here decides anything, and the one
- * thing it must get right is the shape: `SessionEngine` is checked against it at compile time, so
- * a member the adapter calls and this class does not have is a type error rather than a test that
- * silently never runs.
- */
-
 import { sessionBase } from '../../vendor/engine/index.ts';
 import type {
   AwarenessState,
@@ -31,10 +21,8 @@ import type {
 } from '../../src/session.ts';
 import assert from 'node:assert/strict';
 
-// A link of the shape §5.1 writes: the page's or the wire's, with both keys in the fragment.
 export const INVITE = `ws://room.example/session?room=room-1&token=tok-1#k=${'a'.repeat(43)}&h=${'b'.repeat(43)}`;
 
-/** An assertion that a rejection is this refusal and no other. */
 export function refused(code: SessionRefusal): (error: unknown) => boolean {
   return (error: unknown) => {
     assert.ok(error instanceof SessionRefused, `expected a refusal, got ${String(error)}`);
@@ -48,7 +36,6 @@ if (BASE === undefined) {
   throw new Error('the stub names a base the engine refuses, which cannot happen');
 }
 
-/** One peer record, as the room would spell it. */
 export function peer(
   peerId: string,
   displayName: string,
@@ -66,14 +53,7 @@ export function peer(
 export interface StubOptions {
   readonly roomId?: string;
   readonly role?: Role;
-  /**
-   * Whether a state has committed this seat's own key yet (`§13.1`'s step 4). `false` is a
-   * connection that has announced and is waiting to be committed, which is what a hold taken in
-   * that window is held behind: `appliedRole` answers `undefined` for it while `role` still
-   * answers the role the state is expected to give.
-   */
   readonly committed?: boolean;
-  /** The room's advertised clocks (`§8.2`), which a wait the room bounds is read off. */
   readonly keepalive?: SessionInfo['keepalive'];
   readonly invite?: string | undefined;
   readonly listing?: readonly string[];
@@ -82,27 +62,13 @@ export interface StubOptions {
   readonly self?: PeerInfo;
   readonly peers?: readonly PeerInfo[];
   readonly presence?: readonly Presence[];
-  /**
-   * Where a test gives a peer's anchors a place in the document this replica holds. Absent is a
-   * replica that cannot resolve them, which is the ordinary case for a peer that has moved on.
-   */
   readonly resolveSelection?: (path: string, selection: Selection) => OffsetSelection | undefined;
-  /** Called by `open`, which is where a test lets the room's text arrive — or does not. */
   readonly onOpen?: (path: string, engine: StubEngine) => void;
-  /**
-   * Called by `has`, which is where a test sees a seed look for a document it has not found yet:
-   * the guard before the folder read, and — with the seed's own second look — once more after it.
-   */
   readonly onHas?: (path: string, engine: StubEngine) => void;
-  /**
-   * Called by `text`, after the answer has been read off the replica and before it is handed to
-   * the caller, which is where a test lands the room's next change in the middle of a write-back.
-   */
   readonly onText?: (path: string, engine: StubEngine) => void;
 }
 
 export class StubEngine implements SessionEngine {
-  /** Every call the adapter made, in order, as text a test can assert on. */
   readonly calls: string[] = [];
   readonly roomId: string;
   role: Role;
@@ -114,7 +80,6 @@ export class StubEngine implements SessionEngine {
   peers: readonly PeerInfo[];
   presenceList: readonly Presence[];
   connected = true;
-  /** Whether the room has committed this seat's key yet; a test moves it as a state would. */
   committed: boolean;
   keepalive: SessionInfo['keepalive'];
 
@@ -247,27 +212,22 @@ export class StubEngine implements SessionEngine {
     return [...this.listing];
   }
 
-  /** Fires one event at the adapter, which is how a test moves the room. */
   emit(event: EngineEvent): void {
     for (const listener of [...this.listeners]) {
       listener(event);
     }
   }
 
-  /** Puts text in the room, as a peer's edit would, without saying anything about it. */
   remote(path: string, text: string): void {
     this.texts.set(path, text);
   }
 }
 
-/** An engine factory that hands back a stub a test prepared, and records what it was asked. */
 export class StubFactory implements EngineFactory {
   readonly hosted: HostEngineOptions[] = [];
   readonly joined: JoinEngineOptions[] = [];
-  /** What `host` answers with, or throws; a test sets one of them before the session opens. */
   hostResult: StubEngine | undefined;
   hostError: unknown;
-  /** The same for `join`. */
   joinResult: StubEngine | undefined;
   joinError: unknown;
 

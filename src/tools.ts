@@ -1,20 +1,3 @@
-/**
- * The tool surface an agent drives: ten tools over one `Session`, with the schemas and the prose
- * that tell a caller what each one does and where it stops.
- *
- * The descriptions are the front door — an agent picks a tool by reading one — so they say the
- * limits rather than implying a room holds a folder. Two of those limits are worth naming here,
- * because a description that hid either would be a lie: the listing is what the host walked when
- * the room opened and nothing republishes it, and a host cannot create a file its folder does not
- * already hold.
- *
- * Everything a caller did wrong comes back as a result carrying `isError: true`, because that is
- * what an agent can see and correct. An argument set that does not fit a tool never reaches a
- * handler: the registry checks it against the tool's own `inputSchema` first, and that one is a
- * protocol error. Every `SessionRefused` code is said in the one table below, so no internal code
- * has to survive into prose an agent reads.
- */
-
 import { stat } from 'node:fs/promises';
 
 import { SessionRefused } from './session.ts';
@@ -24,31 +7,22 @@ import type { JsonSchema } from './schema.ts';
 import { MAX_DISPLAY_NAME_UNITS } from '../vendor/engine/envelope.ts';
 import { MAX_GRANT_PATHS } from '../vendor/bridge/grant.ts';
 
-/** What a host's server address falls back to when the tool argument is absent. */
 export const SERVER_URL_VARIABLE = 'SELVAGE_SERVER_URL';
 
-/** What a display name falls back to before the fixed one below. */
 export const DISPLAY_NAME_VARIABLE = 'SELVAGE_DISPLAY_NAME';
 
-/** What `notify_changes` falls back to when neither host nor join names it. */
 export const NOTIFY_CHANGES_VARIABLE = 'SELVAGE_NOTIFY_CHANGES';
 
-/** How long `wait_for_change` blocks when the caller names no deadline. */
 export const DEFAULT_WAIT_MS = 30_000;
 
-/** The longest deadline `wait_for_change` accepts, so no wait is unbounded. */
 export const MAX_WAIT_MS = 300_000;
 
-/** The display name a seat gets when neither the argument nor the variable names one. */
 export const DEFAULT_DISPLAY_NAME = 'agent';
 
-/** What a host's or a joiner's cursor publication falls back to when the argument is absent. */
 export const PUBLISH_CURSOR_VARIABLE = 'SELVAGE_PUBLISH_CURSOR';
 
-/** How many paths `list_paths` answers with when the caller names no limit. */
 export const DEFAULT_PATH_LIMIT = 100;
 
-/** The largest limit `list_paths` accepts, so that no caller can ask for an unbounded answer. */
 export const MAX_PATH_LIMIT = 1000;
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -61,11 +35,6 @@ function failure(text: string): CallToolResult {
   return { content: [{ type: 'text', text }], isError: true };
 }
 
-/**
- * Every `SessionRefused` code in the words a caller reads. The code is the adapter's contract and
- * not something an agent can act on, so the sentence goes first and the adapter's own detail
- * follows it; nothing here shows a code raw.
- */
 const REFUSALS: Readonly<Record<SessionRefusal, string>> = {
   busy: 'this server already holds a session',
   'no-session': 'there is no live session',
@@ -90,11 +59,6 @@ function refused(error: SessionRefused): CallToolResult {
   return failure(`${REFUSALS[error.code]}: ${error.message}`);
 }
 
-/**
- * Runs a handler, turning a refusal into the caller's own mistake, said readably. Anything else is
- * a fault in this server: it propagates to the registry, which answers it as an internal error
- * rather than as something the caller could have fixed.
- */
 async function guarded(work: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {
     return await work();
@@ -106,7 +70,6 @@ async function guarded(work: () => Promise<CallToolResult>): Promise<CallToolRes
   }
 }
 
-/** Whether a host's folder is there and a directory, which the walk itself would not say kindly. */
 async function folderProblem(root: string): Promise<string | undefined> {
   let kind: 'directory' | 'file' | 'absent';
   try {
@@ -141,17 +104,7 @@ function displayName(args: Readonly<Record<string, unknown>>, env: Environment):
   return optionalText(args, 'display_name') ?? env[DISPLAY_NAME_VARIABLE] ?? DEFAULT_DISPLAY_NAME;
 }
 
-/**
- * Why a display name cannot be sent, or `undefined` when it can. `PROTOCOL.md` §5 bounds a name
- * at 32 UTF-16 code units, non-blank and free of control characters, and a server refuses one
- * past that with `bad_params` and a close: checking here answers the caller in its own terms
- * before anything opens, instead of surfacing as a failed host or join. The length is the
- * JavaScript string length, which is the UTF-16 unit count the section counts in.
- */
 function displayNameProblem(name: string): string | undefined {
-  // Judged trimmed, as the server judges it: padding past the bound whose trimmed form
-  // fits is seated there, so it is not refused here either. The control-character test
-  // stays on the name as sent, where a control character is what it is anywhere.
   const trimmed = name.trim();
   if (trimmed === '') {
     return '"display_name" is blank: a seat\'s name cannot be empty';
@@ -165,21 +118,12 @@ function displayNameProblem(name: string): string | undefined {
   return undefined;
 }
 
-/**
- * The values a boolean variable is on for. A variable is a string, so an option that takes one
- * has to say which strings mean yes; everything else, an empty value included, is off.
- */
 const TRUE_VALUES: readonly string[] = ['1', 'true', 'yes', 'on'];
 
-/** Whether a variable holds one of those values, trimmed and case-insensitive. */
 function variableOn(value: string | undefined): boolean {
   return value !== undefined && TRUE_VALUES.includes(value.trim().toLowerCase());
 }
 
-/**
- * Whether this seat publishes a cursor: the argument, then the variable, then off. An argument
- * beats the variable, an explicit `false` included.
- */
 function publishCursor(args: Readonly<Record<string, unknown>>, env: Environment): boolean {
   const value = args['publish_cursor'];
   if (typeof value === 'boolean') {
@@ -188,11 +132,6 @@ function publishCursor(args: Readonly<Record<string, unknown>>, env: Environment
   return variableOn(env[PUBLISH_CURSOR_VARIABLE]);
 }
 
-/**
- * Whether this session tells its client about room activity: the argument, then the variable,
- * then off. The argument is what a caller sets per session; the variable is what a client
- * configures once, the way the server address is.
- */
 function notifyChanges(args: Readonly<Record<string, unknown>>, env: Environment): boolean {
   const flag = args['notify_changes'];
   if (typeof flag === 'boolean') {
@@ -201,7 +140,6 @@ function notifyChanges(args: Readonly<Record<string, unknown>>, env: Environment
   return variableOn(env[NOTIFY_CHANGES_VARIABLE]);
 }
 
-/** The paths a `wait_for_change` call watches, or `undefined` for the whole room. */
 function watchPaths(args: Readonly<Record<string, unknown>>): readonly string[] | undefined {
   const value = args['paths'];
   if (!Array.isArray(value)) {
@@ -217,12 +155,6 @@ function objectSchema(
   return { type: 'object', properties, required, additionalProperties: false };
 }
 
-/**
- * One participant, as a line: who, which role, whether this connection, and where the peer is —
- * the document its cursor names and the line and column the engine resolved. A peer that
- * publishes nothing says so; a peer whose state names a place this replica cannot resolve says
- * that, rather than being shown at a position this adapter invented.
- */
 function seat(participant: Participant): string {
   const marks = [
     participant.role,
@@ -247,13 +179,11 @@ function place(participant: Participant): string {
   return '';
 }
 
-/** The `publish_cursor` argument both session tools carry, so the two say the same thing. */
 const PUBLISH_CURSOR_ARGUMENT: JsonSchema = {
   type: 'boolean',
   description: `Whether this seat publishes a cursor for the path each read, edit and write touches, so another seat can see which file this agent is working in and where. Off by default; the ${PUBLISH_CURSOR_VARIABLE} variable is the fallback.`,
 };
 
-/** The `notify_changes` argument both session tools carry, so the two say the same thing. */
 const NOTIFY_CHANGES_ARGUMENT: JsonSchema = {
   type: 'boolean',
   description: `Whether this server tells its client about room activity without being asked — document changes as bounded partial reports, and peers joining and leaving — as MCP notifications. Off by default; falls back to the ${NOTIFY_CHANGES_VARIABLE} variable.`,
@@ -366,7 +296,6 @@ function joinTool(session: Session, env: Environment): ToolDefinition {
   };
 }
 
-/** The session as a caller reads it, one fact per line. */
 function report(status: SessionStatus): string {
   const lines = [
     `room: ${status.roomId}`,
@@ -427,7 +356,6 @@ function leaveTool(session: Session): ToolDefinition {
   };
 }
 
-/** The sorted, prefix-filtered, bounded answer to `list_paths`. */
 function listPaths(session: Session, args: Readonly<Record<string, unknown>>): CallToolResult {
   const limit = optionalInteger(args, 'limit') ?? DEFAULT_PATH_LIMIT;
   if (!Number.isInteger(limit) || limit < 1) {
@@ -493,11 +421,6 @@ function readFileTool(session: Session): ToolDefinition {
   };
 }
 
-/**
- * How many positions in `hay` spell `needle`, counting overlapping matches as separate ones:
- * `'aa'` is in `'aaa'` twice. This is the count that decides whether an edit is ambiguous,
- * because either position is a place the caller's text could have meant.
- */
 function matchCount(hay: string, needle: string): number {
   let count = 0;
   let at = hay.indexOf(needle);
@@ -508,27 +431,10 @@ function matchCount(hay: string, needle: string): number {
   return count;
 }
 
-
-/**
- * What the edit should hold and how much of the text it replaced, or the reason to refuse.
- * `replacements: 0` is an edit that would put back exactly what it took out.
- */
 type Wanted =
   | { readonly text: string; readonly replacements: number }
   | { readonly refusal: string };
 
-/**
- * The two lines a `new_string` writes again out of the text the edit keeps, or `undefined` when
- * it writes none.
- *
- * `edit_file` is a line-level tool: a caller that writes a line the document already holds is
- * writing a copy of it, and one line is how a line is put above or below another — `"a\nb\n"`
- * for `"b\n"` is an insertion, and the line it re-writes is the one it replaced. Two consecutive
- * lines the kept text also holds consecutively are not that: they are a piece of the document
- * written a second time through a line-level tool, and the room is left holding it twice. A pair
- * of blank lines is not a piece of any document, so a pair counts only when one of its lines has
- * something in it.
- */
 function resentPair(hay: string, old: string, replacement: string): readonly string[] | undefined {
   if (!hay.includes('\n') || !replacement.includes('\n')) {
     return undefined;
@@ -552,10 +458,6 @@ function resentPair(hay: string, old: string, replacement: string): readonly str
   return undefined;
 }
 
-/**
- * One line of a refusal, cut so that a whole document quoted back at this server does not end up
- * in an answer.
- */
 function shownLine(line: string): string {
   const shown = line.length > 60 ? `${line.slice(0, 60)}…` : line;
   return JSON.stringify(shown);
@@ -619,11 +521,6 @@ function editFileTool(session: Session): ToolDefinition {
         const old = argText(args, 'old_string');
         const replacement = argText(args, 'new_string');
         const all = args['replace_all'] === true;
-        // The text to replace is the replica's own as the hold finds it, and the replacement is
-        // worked out there: a change computed from a read taken first is a change applied to
-        // whatever range that read's offsets point at by the time it lands, which is a document
-        // that has moved. A caller's `old_string` that the live text does not hold is that
-        // caller's own mistake, and it is refused as one.
         let replacements = 0;
         const outcome = await session.transform(path, (live) => {
           const wanted = wantedText(live, old, replacement, all);
@@ -686,7 +583,6 @@ function participantsTool(session: Session): ToolDefinition {
   };
 }
 
-/** One change, as the lines a wait reports it in. */
 function changeLines(change: PathChange): string[] {
   if (change.kind === 'appeared') {
     return [`${change.path}: appeared (${change.length} characters)`];
@@ -698,7 +594,6 @@ function changeLines(change: PathChange): string[] {
   return [`${change.path}: changed (${change.length} characters now)${cut}`, ...change.hunk];
 }
 
-/** What a wait saw, in words: changes with their hunks, or plainly that the deadline passed. */
 function renderWait(report: WaitReport): string {
   const summary = `watched ${report.watched} path(s); the room holds ${report.documents} open document(s) and ${report.participants} participant(s)`;
   if (report.timedOut) {
@@ -764,7 +659,6 @@ function waitTool(session: Session): ToolDefinition {
   };
 }
 
-/** Every tool this server offers, over one session, in the order an agent reads them. */
 export function createSessionTools(
   session: Session,
   env: Environment = process.env,

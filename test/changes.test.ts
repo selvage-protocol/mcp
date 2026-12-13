@@ -1,17 +1,7 @@
-/**
- * The changed region a wait or a notification reports: the hunk renderer and the line/column
- * counter, as pure functions with no room behind them.
- *
- * The bound is what matters here: a change too large is cut, a long line is cut, and
- * malformed or astral text is never rendered corrupted. What a room does to a document
- * is `session-wait.test.ts`; what a hunk does to a long or malformed text is this.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { MAX_HUNK_LINES, positionAt, renderHunk } from '../src/changes.ts';
-
 
 test('a change too large for the bound is cut, and says it was', () => {
   const before = Array.from({ length: 200 }, (_, at) => `line ${at}`).join('\n');
@@ -47,7 +37,6 @@ test('hunks preserve astral characters and never cut between their halves', () =
     lines: ['-    1 x😀y', '+    1 x😁y'], truncated: false,
   });
   assert.deepEqual(renderHunk('😀', '😀'), { lines: [], truncated: false });
-  // The pair straddles the 200-code-unit line bound, on both removed and inserted lines.
   const prefix = 'x'.repeat(199);
   const hunk = renderHunk(`${prefix}😀old\n`, `${prefix}😁new\n`);
   assert.equal(hunk.refusal, undefined);
@@ -68,6 +57,5 @@ test('an offset counts into a one-based line and column, whichever text it was t
   assert.deepEqual(positionAt(text, 4), { line: 2, column: 1 });
   assert.deepEqual(positionAt(text, 8), { line: 3, column: 1 });
   assert.deepEqual(positionAt(text, text.length), { line: 3, column: 6 });
-  // An offset past the end is clamped rather than counting lines that are not there.
   assert.deepEqual(positionAt(text, 99), { line: 3, column: 6 });
 });

@@ -1,14 +1,3 @@
-/**
- * The registry and the dispatch, driven as objects rather than as a process: what a tool has to
- * look like before it can be registered, what a call does with arguments that fit and with
- * arguments that do not, and which of those outcomes the server answers with a protocol error and
- * which it answers with a tool result.
- *
- * The distinction is the one worth a test of its own: a tool that *decides* something went wrong
- * says so in its result with `isError`, and only the calls that never reached a tool — an unknown
- * name, arguments the schema refuses — are protocol errors.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -117,7 +106,6 @@ test('a tool is refused unless its name, description and schema can all be used'
     );
   }
 
-  // Registered twice, which the protocol cannot address: a tool is named, not indexed.
   const registry = registryWith();
   assert.throws(
     () => {
@@ -131,7 +119,6 @@ test('a tool is refused unless its name, description and schema can all be used'
     (error: unknown) => error instanceof SchemaError && /already registered/.test(error.message),
   );
 });
-
 
 test('a call names a tool that is not there, or supplies arguments that do not fit', async () => {
   const registry = registryWith();
@@ -153,8 +140,6 @@ test('a call names a tool that is not there, or supplies arguments that do not f
     'tls: unknown property',
   ]);
 
-  // Every problem at once, rather than the first one found: an agent correcting its call wants
-  // the whole list.
   const both = await registry.call('open_session', { session: { port: 1, tls: true }, extra: 1 });
   assert.deepEqual(both.kind === 'invalidArguments' ? both.problems : [], [
     'session.tls: unknown property',
@@ -164,16 +149,11 @@ test('a call names a tool that is not there, or supplies arguments that do not f
 
 test('an argument named after Object.prototype is unknown, not declared', async () => {
   const registry = registryWith();
-  // `Object.prototype` answers to these names, so a lookup that reads through the prototype
-  // chain takes each of them for a declared property and lets it past
-  // `additionalProperties: false`. The declaration and the required check are own-property ones.
   const cases: readonly (readonly [Record<string, unknown>, string])[] = [
     [{ session: { port: 1 }, constructor: 1 }, 'constructor: unknown property'],
     [{ session: { port: 1 }, toString: 1 }, 'toString: unknown property'],
     [{ session: { port: 1 }, hasOwnProperty: 1 }, 'hasOwnProperty: unknown property'],
     [{ session: { port: 1, valueOf: 1 } }, 'session.valueOf: unknown property'],
-    // Exactly what an argument set spells on the wire: `JSON.parse` gives `__proto__` an own
-    // entry, and reading it back off the prototype would find `Object.prototype` itself.
     [
       JSON.parse('{"session":{"port":1},"__proto__":1}') as Record<string, unknown>,
       '__proto__: unknown property',
@@ -185,14 +165,11 @@ test('an argument named after Object.prototype is unknown, not declared', async 
     assert.deepEqual(outcome.kind === 'invalidArguments' ? outcome.problems : [], [problem]);
   }
 
-  // The same hole in the other direction: a required name is satisfied by an own property and
-  // by nothing the prototype chain happens to hold.
   assert.deepEqual(
     validate({}, { type: 'object', required: ['toString'], additionalProperties: false }),
     ['toString: required property is missing'],
   );
 });
-
 
 test('a handler that throws is a fault, and a handler that decides is a result', async () => {
   const throwing = registryWith(() => {
@@ -214,7 +191,6 @@ test('a handler that throws is a fault, and a handler that decides is a result',
 
 test('the server answers with the protocol error that fits, and keeps a tool failure in band', async () => {
   const registry = registryWith((args) => {
-    // Valid arguments, an unexpected throw: the fault path and not the refusal path.
     if ((args['session'] as { port: number }).port === 13) {
       throw new Error('unexpected');
     }
@@ -268,8 +244,6 @@ test('the server answers with the protocol error that fits, and keeps a tool fai
     params: { name: 'open_session', arguments: { session: { port: 13 } } },
   });
   assert.equal(errorOf(fault)['code'], -32603);
-  // What the tool said goes to the log; the caller is told the call failed and nothing more,
-  // because a stack's worth of detail about this server is not the caller's to read.
   assert.match(String(errorOf(fault)['message']), /Internal error: open_session failed/);
   assert.ok(
     logs.some((line) => line.includes('unexpected')),
@@ -318,7 +292,6 @@ test('logging/setLevel is a method this server has only when it has a channel to
   assert.equal(errorOf(refused)['code'], -32602);
   assert.match(String(errorOf(refused)['message']), /is not one of/);
 
-  // A server with no channel declares no logging capability and does not have the method.
   const bare = new Server({ serverInfo: { name: 'selvage-mcp', version: '0.1.0' } });
   const bareHandshake = await bare.answer({
     jsonrpc: '2.0',
@@ -336,4 +309,3 @@ test('logging/setLevel is a method this server has only when it has a channel to
   });
   assert.equal(errorOf(missing)['code'], -32601);
 });
-

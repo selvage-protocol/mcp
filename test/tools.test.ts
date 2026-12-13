@@ -1,13 +1,3 @@
-/**
- * The ten tools against a stub engine: the schemas they register with, what each answers, and
- * what each refuses. The engine is a stub for the same reason the adapter's own tests use one —
- * a tool's decisions are not the room's, and the room's behaviour is held elsewhere.
- *
- * The ten tools against a stub engine: what each answers, and what each refuses. The engine is a
- * stub for the same reason the adapter's own tests use one: a tool's decisions are not the
- * room's, and the room's behaviour is held elsewhere.
- */
-
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -20,7 +10,6 @@ import { createSessionTools, MAX_WAIT_MS } from '../src/tools.ts';
 import { StubEngine, StubFactory, peer } from './helpers/stub-engine.ts';
 import { TMP, put, remove, scratch } from './helpers/scratch.ts';
 
-/** A link of the shape §5.1 writes: the page's or the wire's, with both keys in the fragment. */
 const INVITE = `ws://room.example/session?room=room-1&token=tok-1#k=${encodeKey(new Uint8Array(32).fill(1))}&h=${encodeKey(new Uint8Array(32).fill(2))}`;
 
 interface Bench {
@@ -64,7 +53,6 @@ function textOf(result: CallToolResult): string {
   return block?.text ?? '';
 }
 
-/** The text of a result that is required to be the caller's own mistake. */
 function failed(result: CallToolResult): string {
   const text = textOf(result);
   assert.equal(result.isError, true, `expected an error result, got: ${text}`);
@@ -111,7 +99,6 @@ test('the server address falls back to SELVAGE_SERVER_URL, and with no address a
     });
     const hostedRelay = await call(relayed, 'session_host', { folder: root });
     assert.equal(hostedRelay.isError, undefined, textOf(hostedRelay));
-    // The engine is handed the relay's own address when no server was named.
     assert.equal(relayed.factory.hosted[0]?.baseUrl, 'ws://relay.example');
     assert.equal(stopped, false);
     await relayed.session.leave();
@@ -120,7 +107,6 @@ test('the server address falls back to SELVAGE_SERVER_URL, and with no address a
     const fromEnv = bench({ env: { SELVAGE_SERVER_URL: 'ws://env.example' } });
     const result = await call(fromEnv, 'session_host', { folder: root });
     assert.equal(result.isError, undefined, textOf(result));
-    // The engine is handed the address under its own name for it.
     assert.equal(fromEnv.factory.hosted[0]?.baseUrl, 'ws://env.example');
   } finally {
     await remove(root);
@@ -301,9 +287,6 @@ test('edit_file replaces a unique old_string and publishes only that change', as
 });
 
 test('edit_file computes its replacement from the text under the hold, not from a read before it', async () => {
-  // The room moves on between the two opens the call used to make: the read it took first, and
-  // the hold its edit took second. A change computed against the first text and published into
-  // the second replaces a range the document no longer has — `'1 TWO\n'`, not `'1 two\n'`.
   let opens = 0;
   const target = new StubEngine({
     role: 'guest',
@@ -332,8 +315,6 @@ test('edit_file computes its replacement from the text under the hold, not from 
   assert.equal(result.isError, undefined, textOf(result));
   assert.match(textOf(result), /1 replacement/);
 
-  // And the same window closed the other way: a hold finds a text the caller's `old_string` is
-  // no longer in, which is the caller's own mistake rather than an edit to guess the range of.
   const moved = new StubEngine({
     role: 'guest',
     listing: ['a.txt'],
@@ -397,8 +378,6 @@ test('an old_string that only overlaps itself is ambiguous, and replace_all stil
   const benchmark = bench({ engine: target, session: { grantWaitMs: 0 } });
   await call(benchmark, 'session_join', { invite: INVITE });
 
-  // `'aa'` occurs in `'aaa'` at two positions, and only one of them survives a non-overlapping
-  // scan: an edit that picked either would be guessing at which one the caller meant.
   const ambiguous = failed(
     await call(benchmark, 'edit_file', { path: 'a.txt', old_string: 'aa', new_string: 'b' }),
   );
@@ -412,7 +391,6 @@ test('an old_string that only overlaps itself is ambiguous, and replace_all stil
     replace_all: true,
   });
   assert.equal(all.isError, undefined, textOf(all));
-  // `split`/`join` replaces the non-overlapping occurrences, and that is what is reported.
   assert.equal(target.text('a.txt'), 'ba');
   assert.match(textOf(all), /1 replacement/);
 });
@@ -427,8 +405,6 @@ test('edit_file refuses a new_string that writes a piece of the document again',
   const benchmark = bench({ engine: target, session: { grantWaitMs: 0 } });
   await call(benchmark, 'session_join', { invite: INVITE });
 
-  // The shape a live session doubled a document with: the reply written as the document the
-  // caller read, plus the reply — a whole piece of the document sent through a line-level tool.
   const refused = failed(
     await call(benchmark, 'edit_file', {
       path: 'a.txt',
@@ -440,7 +416,6 @@ test('edit_file refuses a new_string that writes a piece of the document again',
   assert.match(refused, /write_file/);
   assert.equal(target.text('a.txt'), body, 'a refusal changes nothing');
 
-  // One line written again is how a line is put above another, and it is not a copy of anything.
   const inserted = await call(benchmark, 'edit_file', {
     path: 'a.txt',
     old_string: 'the end',
@@ -483,12 +458,10 @@ test('list_participants resolves a peer cursor to a line and column in the docum
   }
 });
 
-/** Every cursor publication an engine was asked for. */
 function publishes(engine: StubEngine): string[] {
   return engine.calls.filter((call) => call.startsWith('setSelection'));
 }
 
-/** A guest whose room holds one path, so a read has something to point at. */
 function guestRoom(): StubEngine {
   return new StubEngine({
     role: 'guest',
@@ -498,7 +471,6 @@ function guestRoom(): StubEngine {
   });
 }
 
-/** Joins, reads the one path, and answers with the bench so its engine can be inspected. */
 async function joinedAndRead(
   args: Record<string, unknown>,
   env: Record<string, string | undefined> = {},
@@ -519,7 +491,6 @@ test('session_host carries the cursor choice to the session too', async () => {
       server_url: 'ws://room.example',
       publish_cursor: true,
     });
-    // The stub's room is whatever the test says it is; the walk's listing is the session's own.
     benchmark.engine.listing = ['a.txt'];
     await call(benchmark, 'read_file', { path: 'a.txt' });
     assert.deepEqual(publishes(benchmark.engine), ['setSelection a.txt 0..0']);
@@ -545,13 +516,11 @@ test('the cursor is published only when the argument or the variable asks for it
     ['setSelection a.txt 0..0'],
   );
 
-  // The variable is the fallback, so an argument beats it — an explicit `false` included.
   assert.deepEqual(
     publishes((await joinedAndRead({ publish_cursor: false }, { SELVAGE_PUBLISH_CURSOR: '1' })).engine),
     [],
   );
 
-  // The variable's off spellings, and a value that is neither on nor off.
   for (const value of ['0', 'false', 'no', 'off', 'maybe', '']) {
     assert.deepEqual(
       publishes((await joinedAndRead({}, { SELVAGE_PUBLISH_CURSOR: value })).engine),
@@ -561,11 +530,6 @@ test('the cursor is published only when the argument or the variable asks for it
   }
 });
 
-/**
- * The notification opt-in is read exactly the way the cursor's is — the argument, then the
- * variable, then off — because both are read by the same helper. Counting announcements rather
- * than inspecting the session is what makes this the tool layer's own question.
- */
 test('notifications are asked for by the argument or the variable, and by nothing else', async () => {
   const heard = async (
     args: Record<string, unknown>,
@@ -589,7 +553,6 @@ test('notifications are asked for by the argument or the variable, and by nothin
   assert.equal(await heard({ notify_changes: true }), 1);
   assert.equal(await heard({}, { SELVAGE_NOTIFY_CHANGES: 'on' }), 1);
 
-  // The variable is the fallback, so an argument beats it — an explicit `false` included.
   assert.equal(await heard({ notify_changes: false }, { SELVAGE_NOTIFY_CHANGES: '1' }), 0);
 
 });

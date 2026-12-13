@@ -1,18 +1,3 @@
-/**
- * The relay a host runs in its own process, so hosting a folder needs no `selvaged` deployed
- * beside it.
- *
- * It is the server half of `selvage/2` (`PROTOCOL.md` §2, §5, §6, §9) and nothing more: a room is
- * membership, and every frame past the handshake is relayed to the room's other seats without
- * being read — signatures, counters, roles, holds and CRDT sync are peer-side facts. The wire is
- * unchanged from a standalone server's, so a guest joins with the invite it was handed and cannot
- * tell which one answered.
- *
- * What it is not: the reference server. There is no connection cap, no inbound budget, no host
- * return, and the page a person would open is not served here — `/meta` and `/session` are the
- * whole surface. The bounds below are the ones a room can be held to without them.
- */
-
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -30,35 +15,22 @@ import {
   code,
   event,
 } from '../vendor/engine/index.ts';
-// The close numbers and the endpoint path are `selvage/2` names the engine's seam does not
-// re-export: a client only reads the numbers off a socket it is being closed on.
 import { ENDPOINT_PATH, close } from '../vendor/engine/envelope.ts';
 
-/** The most peers one room seats (§2.1). */
 const MAX_PEERS_PER_ROOM = 128;
 
-/** The largest frame this relay reads or writes (§2.1). Over it, `ws` drops the connection. */
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 
-/** How long a connection may sit unseated before `session.hello` is demanded of it (§2.1, §5). */
 const HELLO_TIMEOUT_MS = 10_000;
 
-/** The most one connection may be sent ahead of reading it (§2.1). Past it, the peer is dropped. */
 const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
 
-/** How many ping intervals may pass unanswered before the connection is dropped (§2.1). */
 const MISSED_PINGS = 2;
 
-/**
- * How long a room survives its last connection ending (`§9`): a room is still joinable
- * throughout, and the deadline is cancelled by the connection that comes back.
- */
 const ROOM_GRACE_MS = 30_000;
 
-/** How long the host answers `tailscale ip -4` before its LAN address is used instead. */
 const TAILSCALE_TIMEOUT_MS = 1_000;
 
-/** A peer as `selvage/2` records it (§6.1): no role, because the room's state assigns that. */
 interface RelayPeer {
   peer_id: string;
   display_name: string;
@@ -71,11 +43,8 @@ interface Client {
   peer: RelayPeer;
   roomId?: string;
   seated: boolean;
-  /** Whether the last ping was answered, which is how a dead socket is found. */
   alive: boolean;
-  /** Pings sent since the last pong; the connection ends when this reaches `MISSED_PINGS`. */
   missed: number;
-  /** The deadline for this connection to seat itself, cleared once it has. */
   helloTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -83,30 +52,19 @@ interface Room {
   readonly id: string;
   readonly token: string;
   readonly peers: Set<string>;
-  /** The grace deadline, armed once the room holds no connection. */
   reap?: ReturnType<typeof setTimeout>;
 }
 
 export interface HostRelayOptions {
-  /** The address an invite should name, overriding what this host works out for itself. */
   advertiseHost?: string;
-  /** The port to listen on; `0`, the default, asks the system for one. */
   port?: number;
 }
 
 export interface HostRelay {
-  /** The server base a room is minted at: `ws://<advertised host>:<port>`. */
   readonly baseUrl: string;
-  /** Ends the listener and every connection on it. */
   stop(): Promise<void>;
 }
 
-/**
- * Starts a relay on every interface, at an ephemeral port unless one is named, and answers with
- * the base URL an invite should carry: the host's Tailscale address when it has one, else its
- * first non-internal IPv4 address, else the loopback — so a guest reaches it over the tailnet or
- * the LAN without a port forward.
- */
 export async function startHostRelay(options: HostRelayOptions = {}): Promise<HostRelay> {
   const clients = new Map<string, Client>();
   const rooms = new Map<string, Room>();
@@ -134,9 +92,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     },
   });
 
-  // --- the room --------------------------------------------------------------
-
-  /** Whether sending `bytes` more to this peer would pass its queue bound (§2.1). */
   const overQueue = (client: Client, bytes: number): boolean => {
     if (client.socket.bufferedAmount + bytes > MAX_QUEUE_BYTES) {
       client.socket.terminate();
@@ -156,7 +111,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     send(client, event.sessionError, { code: codeName, message });
   };
 
-  /** Answers a refusal: `session.error` and then the close number §11 gives the code. */
   const refuse = (client: Client, codeName: string, message: string): void => {
     alert(client, codeName, message);
     client.socket.close(closeCode(codeName), message);
@@ -210,7 +164,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }, ROOM_GRACE_MS);
   };
 
-  /** A connection is gone: the room is told, and its grace arms when it was the last one. */
   const depart = (client: Client): void => {
     if (client.helloTimer !== undefined) {
       clearTimeout(client.helloTimer);
@@ -230,11 +183,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }
   };
 
-  /**
-   * The name a hello or rename may seat, judged as the reference server judges it
-   * (`validate_name`): a control character anywhere refuses it, and blank or over the bound
-   * refuse the trimmed form. `undefined` when the name cannot be seated.
-   */
   const validDisplayName = (value: unknown): string | undefined => {
     if (typeof value !== 'string' || /\p{Cc}/u.test(value)) {
       return undefined;
@@ -246,7 +194,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     return trimmed;
   };
 
-  /** The handshake (`§5`): the first text frame seats the connection, minting or joining a room. */
   const hello = (
     client: Client,
     text: string,
@@ -290,7 +237,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     };
 
     if (room === undefined) {
-      // §5.1: a connection that names no room mints one, and the mint is what carries the token.
       const minted: Room = {
         id: `r-${hex(6)}`,
         token: hex(16),
@@ -317,7 +263,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       refuse(client, 'x.room_full', `the room seats ${String(MAX_PEERS_PER_ROOM)} peers`);
       return;
     }
-    // §9: a connection seated inside the grace is the room coming back, so the deadline goes.
     if (existing.reap !== undefined) {
       clearTimeout(existing.reap);
       existing.reap = undefined;
@@ -330,7 +275,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     broadcast(existing, event.peerJoined, { peer }, client.id);
   };
 
-  /** A seated connection's text frame: the two requests `selvage/2` defines, and nothing else. */
   const request = (client: Client, text: string): void => {
     let parsed: unknown;
     try {
@@ -360,8 +304,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     if (message.method === 'session.rename') {
       const params = isRecord(message.params) ? message.params : {};
       const displayName = validDisplayName(params['display_name']);
-      // §5: a name over the bound is refused rather than truncated, and a refusal leaves the
-      // connection seated.
       if (displayName === undefined) {
         respond(client, id, undefined, {
           code: code.badParams,
@@ -375,7 +317,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       }
       client.peer = { ...client.peer, display_name: displayName };
       respond(client, id, {});
-      // §6.2: the mover is told too, so a roster follows that event and no rule about self.
       broadcast(room, event.peerRenamed, {
         peer_id: client.id,
         display_name: displayName,
@@ -388,7 +329,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     });
   };
 
-  /** §3: a payload is relayed to the room's other seats and never read here. */
   const relay = (from: Client, data: RawData): void => {
     const room = rooms.get(from.roomId ?? '');
     if (room === undefined) {
@@ -453,7 +393,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     });
   });
 
-
   const port = await new Promise<number>((bound, failed) => {
     http.once('error', failed);
     http.listen(options.port ?? 0, '0.0.0.0', () => {
@@ -465,7 +404,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       bound(address.port);
     });
   });
-  // §2.1: two unanswered intervals end the connection as an ordinary drop, which is `peer.left`.
   const keepalive = setInterval(() => {
     for (const client of clients.values()) {
       if (!client.alive) {
@@ -520,7 +458,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
   };
 }
 
-/** The close number a refusal is closed with (§11), so a client reads it by number. */
 function closeCode(codeName: string): number {
   switch (codeName) {
     case code.roomUnknown:
@@ -551,11 +488,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
-/**
- * The address an invite names: the host's Tailscale address when the command is there and
- * answers, else the first non-internal IPv4 address, else loopback. A relay nobody can reach is
- * still a mentionable one, and the invite's fragment is the credential either way.
- */
 async function advertisedHost(): Promise<string> {
   const tailscale = await tailscaleIpv4();
   if (tailscale !== undefined) {

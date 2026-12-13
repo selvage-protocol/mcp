@@ -1,13 +1,3 @@
-/**
- * The protocol as a client sees it: the entry point as a child process, one line of JSON per
- * message, and the answers it gives to a real sequence of them.
- *
- * What is asserted here is only what a process can show — the framing, the lifecycle, which
- * messages get answered and which do not, and that stdout carries nothing else. The refusal codes
- * that a process would prove nothing extra about are in `registry.test.ts`, against the objects
- * themselves.
- */
-
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -17,10 +7,8 @@ import test, { type TestContext } from 'node:test';
 import { ENTRY, StdioServer, assertMessagesOnly } from './helpers/stdio-client.ts';
 import { put, remove, scratch } from './helpers/scratch.ts';
 
-/** The preload that gives a child process a live session: see `helpers/live-engine.ts`. */
 const LIVE_ENGINE = new URL('./helpers/live-engine.ts', import.meta.url).href;
 
-/** The version the server should announce, from the package rather than from this file. */
 const PACKAGE_VERSION = (
   JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
     version: string;
@@ -48,21 +36,15 @@ function ping(id: number): unknown {
   return { jsonrpc: '2.0', id, method: 'ping' };
 }
 
-/** One `tools/call`, as a client writes it. */
 function call(id: number, name: string, args: Record<string, unknown> = {}): unknown {
   return { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } };
 }
 
-/** The one text block these tools answer with. */
 function textOf(result: unknown): string {
   const shape = result as { readonly content?: readonly { readonly text?: unknown }[] };
   return String(shape.content?.[0]?.text ?? '');
 }
 
-/**
- * A live host session over the stub engine, with one file in its folder: the state a held
- * `wait_for_change` blocks in. `live-engine.ts` is the preload that makes the session real.
- */
 async function hostedServer(t: TestContext): Promise<{ readonly server: StdioServer; readonly folder: string }> {
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY]);
   t.after(() => server.stop());
@@ -88,7 +70,6 @@ test('initialize answers with the negotiated version, the tool capability and it
     'tools, and the logging channel a session notifies through',
   );
   assert.deepEqual(result['serverInfo'], { name: 'selvage-mcp', version: PACKAGE_VERSION });
-  // One request, one line, and nothing else on the stream.
   assert.equal(assertMessagesOnly(server.rawStdout()).length, 1);
   assert.equal((await server.close()).code, 0);
 });
@@ -112,8 +93,6 @@ test('a request before initialize is refused, and ping is not', async (t) => {
   assert.equal(error['code'], -32000);
   assert.match(String(error['message']), /not initialized/i);
 
-  // `2025-11-25/basic/utilities/ping.mdx` requires an answer at any point, so the lifecycle
-  // gate is not allowed to reach it.
   server.send(ping(2));
   assert.deepEqual(await server.nextResult(2, 'the ping result'), {});
   await server.close();
@@ -130,8 +109,6 @@ test('notifications/initialized is recorded, never answered, and does not admit 
   second.send(initialize(1, '2025-11-25'));
   await second.nextResult(1, 'the initialize result');
   second.send(INITIALIZED);
-  // A notification carries no id, so it can have no response: the ping after it is the fence that
-  // shows nothing was written for it.
   second.send(ping(2));
   assert.deepEqual(await second.nextResult(2, 'the ping after notifications/initialized'), {});
   assert.equal(assertMessagesOnly(second.rawStdout()).length, 2, 'no line for the notification');
@@ -154,8 +131,6 @@ test('an unknown method is refused, and an unknown notification is not answered'
   server.send(initialize(1, '2025-11-25'));
   await server.nextResult(1, 'the initialize result');
 
-  // `server/discover` is the probe a client speaking the 2026-07-28 revision sends, and an
-  // unknown method is exactly the answer it reads this server as legacy on.
   server.send({ jsonrpc: '2.0', id: 2, method: 'server/discover' });
   const error = await server.nextError(2, 'the refusal of server/discover');
   assert.equal(error['code'], -32601);
@@ -239,7 +214,6 @@ test('an argument set that does not fit the method is invalid params, not a cras
     assert.equal(error['code'], -32602, `${what}: ${JSON.stringify(error)}`);
   }
 
-  // Every one of those was a refusal of the message and not of the connection.
   server.send(ping(7));
   assert.deepEqual(await server.nextResult(7, 'the ping after five refusals'), {});
   await server.close();
@@ -266,11 +240,6 @@ test('stdout carries nothing but protocol messages, and a diagnostic goes to std
 });
 
 test('console methods in the child reach stderr, never the protocol stream', async (t) => {
-  // The guard `main.ts` installs at startup is the only thing between a stray `console.log`
-  // anywhere in the process (a library's, say) and a corrupted stdout. The probe in
-  // `helpers/live-engine.ts` calls the stdout-reaching methods after the guard ran, in this
-  // real child, so removing the guard call turns this red where a direct unit of the guard
-  // would still pass.
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {
     env: { ...process.env, SELVAGE_TEST_CONSOLE_PROBE: '1' },
   });
@@ -286,10 +255,6 @@ test('console methods in the child reach stderr, never the protocol stream', asy
 });
 
 test('end of input on a live session leaves it, and the process follows its client out', async (t) => {
-  // The engine's socket is not `unref`ed, so a process that holds a session and never leaves it
-  // outlives the client that closed stdin. `helpers/live-engine.ts` gives this child a room whose
-  // connection is a timer only leaving can clear, which is that socket's shape: exit here means
-  // the session was left, and no exit means the process outlived its client.
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY]);
   t.after(() => server.stop());
   const folder = await scratch('stdio-live');
@@ -322,9 +287,6 @@ test('end of input on a live session leaves it, and the process follows its clie
 
 test('end of input settles a held wait instead of holding the exit for its deadline', async (t) => {
   const { server } = await hostedServer(t);
-  // A wait held to the longest deadline the tool allows. Closing stdin must settle it:
-  // the answered wait is drained, the session is left, and the process exits in seconds
-  // rather than at the deadline.
   server.send(call(3, 'wait_for_change', { timeout_ms: 300_000 }));
   const exit = await server.close();
   assert.deepEqual(exit, { code: 0, signal: null }, server.report());
@@ -375,7 +337,6 @@ test('a session with notifications tells its client about a room change, in prot
   assert.equal(second.params?.data?.['appeared'], false);
   assert.deepEqual(second.params?.data?.['hunk'], ['     1 first', '+    2 second']);
 
-  // A notification never carries the invite's key, and every line stdout carried is a message.
   assert.ok(!JSON.stringify(first).includes('#k='), JSON.stringify(first));
   assert.ok(!JSON.stringify(second).includes('#k='), JSON.stringify(second));
   const messages = assertMessagesOnly(server.rawStdout());
@@ -410,16 +371,12 @@ test('a room that never answers is bounded, and the process still follows its cl
     undefined,
   );
 
-  // The leave never comes back, so the deadline is what ends the process — with a failed exit and
-  // the sentence saying why, rather than outliving the client that closed the pipe.
   const exit = await server.close();
   assert.deepEqual(exit, { code: 1, signal: null }, server.report());
   await server.waitForDiagnostic('the room did not answer within 2000 ms', 'the bound diagnostic');
 });
 
 test('a request beside a held wait is answered while the wait is still blocking', async (t) => {
-  // The defect: the read loop awaited each message before reading the next, so a wait held every
-  // other call until its own deadline. A status question has to be answerable beside a wait.
   const { server } = await hostedServer(t);
   const waitMs = 2_500;
   server.send(call(3, 'wait_for_change', { paths: ['a.txt'], timeout_ms: waitMs }));
@@ -437,7 +394,6 @@ test('a request beside a held wait is answered while the wait is still blocking'
     `the status arrived at ${answeredIn} ms, which is behind the ${waitMs} ms wait: ${server.report()}`,
   );
 
-  // The request beside it neither extended nor cancelled the wait: the wait keeps its own deadline.
   const held = await server.nextResult(3, 'the held wait returning at its deadline', waitMs + 2_000);
   assert.match(textOf(held), new RegExp(`^no change within ${waitMs} ms`), textOf(held));
   await server.close();
@@ -454,20 +410,14 @@ test('a document change beside a held wait is applied, not queued behind it', as
   };
   assert.equal(edit.isError, undefined, JSON.stringify(edit));
   assert.match(textOf(edit), /1 replacement/, textOf(edit));
-  // Published before the wait's deadline: a host's own edit is written back to the folder its
-  // session holds, which is where the change this process made is visible from here.
   assert.equal(await readFile(join(folder, 'a.txt'), 'utf8'), 'ONE\n');
 
-  // This seat's own edit is not a change to report back to it, so the wait still ends on its clock.
   const held = await server.nextResult(3, 'the held wait returning at its deadline', waitMs + 2_000);
   assert.match(textOf(held), new RegExp(`^no change within ${waitMs} ms`), textOf(held));
   await server.close();
 });
 
 test('two waits in flight at once, with a notification beside them, leave stdout whole', async (t) => {
-  // Two handlers that finish at the same moment, one that finishes at once, and the two opt-in
-  // notifications the room announces while all three are on the stream. Every line has to be one
-  // whole message: nothing may be written inside another handler's line.
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {
     env: { ...process.env, SELVAGE_TEST_ENGINE_ANNOUNCE: 'a.txt' },
   });
@@ -481,14 +431,10 @@ test('two waits in flight at once, with a notification beside them, leave stdout
   await server.nextResult(2, 'the session_host result');
 
   const waitMs = 1_500;
-  // `b.txt` is what the waits watch, so the room's announcement of `a.txt` does not wake them:
-  // the notifications land while both waits are still blocking.
   server.send(call(3, 'wait_for_change', { paths: ['b.txt'], timeout_ms: waitMs }));
   server.send(call(4, 'wait_for_change', { paths: ['b.txt'], timeout_ms: waitMs }));
   server.send(ping(5));
 
-  // Collected by what each line is, not by the order it arrives in: which of the two waits is
-  // written first is the clock's business, and the notifications are the room's own timing.
   const responses = new Map<number, string>();
   const notifications: Record<string, unknown>[] = [];
   while (responses.size < 3 || notifications.length < 2) {
