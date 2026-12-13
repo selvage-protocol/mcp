@@ -1,3 +1,6 @@
+// Manual bench (nothing in CI runs it): times Session.participants() resolving 120 aware
+// peers' cursors in one 20,000-line document. Checks answers first, exits non-zero if wrong.
+
 import assert from 'node:assert/strict';
 import { Session } from '../src/session.ts';
 

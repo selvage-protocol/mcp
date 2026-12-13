@@ -1,3 +1,7 @@
+// Bundles src/main.ts into dist/ (the `bin` target). Packages stay external, and the entry
+// chunk must import nothing but node builtins: a hoisted package import would evaluate lib0
+// before main.ts answers the browser-storage global it reads. See the checks at the bottom.
+
 import { build } from 'esbuild';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -23,6 +27,7 @@ await build({
   target: 'node22',
   minifySyntax: true,
   minifyWhitespace: true,
+
   packages: 'external',
   logLevel: 'warning',
 });
