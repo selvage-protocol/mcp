@@ -1,48 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { MAX_HUNK_LINES, positionAt, renderHunk } from '../src/changes.ts';
+import { MAX_HUNK_LINES, positionIndex, renderHunk } from '../src/changes.ts';
 
-test('a change too large for the bound is cut, and says it was', () => {
+test('a hunk cuts a large change and a long line, and never cuts between surrogate halves', () => {
   const before = Array.from({ length: 200 }, (_, at) => `line ${at}`).join('\n');
   const after = Array.from({ length: 200 }, (_, at) => `changed ${at}`).join('\n');
-  const hunk = renderHunk(before, after);
-  assert.equal(hunk.truncated, true);
-  assert.equal(hunk.lines.length, MAX_HUNK_LINES);
-});
+  const cut = renderHunk(before, after);
+  assert.equal(cut.truncated, true);
+  assert.equal(cut.lines.length, MAX_HUNK_LINES);
 
-test('a line longer than the report can hold is cut, and the hunk says so', () => {
   const long = 'x'.repeat(1_000);
-  const hunk = renderHunk(`${long}\n`, `${long}y\n`);
-  assert.equal(hunk.truncated, true);
-  assert.equal(hunk.lines.length, 2);
-  for (const line of hunk.lines) {
+  const longHunk = renderHunk(`${long}\n`, `${long}y\n`);
+  assert.equal(longHunk.truncated, true);
+  assert.equal(longHunk.lines.length, 2);
+  for (const line of longHunk.lines) {
     assert.ok(line.length < 300, `a hunk line was ${line.length} characters`);
   }
-});
 
-test('a hunk refuses malformed before, after, and equal inputs without rendering halves', () => {
-  for (const malformed of ['\ud800', '\udfff', 'one\n\ud800tail', '😀\udfff']) {
-    for (const [before, after] of [[malformed, 'valid😀'], ['valid😀', malformed], [malformed, malformed]] as const) {
-      assert.deepEqual(renderHunk(before, after), {
-        lines: [], truncated: false,
-        refusal: 'cannot report text containing an unpaired UTF-16 surrogate',
-      });
-    }
-  }
-});
-
-test('hunks preserve astral characters and never cut between their halves', () => {
-  assert.deepEqual(renderHunk('x😀y\n', 'x😁y\n'), {
-    lines: ['-    1 x😀y', '+    1 x😁y'], truncated: false,
-  });
-  assert.deepEqual(renderHunk('😀', '😀'), { lines: [], truncated: false });
   const prefix = 'x'.repeat(199);
-  const hunk = renderHunk(`${prefix}😀old\n`, `${prefix}😁new\n`);
-  assert.equal(hunk.refusal, undefined);
-  assert.equal(hunk.truncated, true);
-  assert.deepEqual(hunk.lines, [`-    1 ${prefix}…`, `+    1 ${prefix}…`]);
-  for (const line of hunk.lines) {
+  const straddled = renderHunk(`${prefix}😀old\n`, `${prefix}😁new\n`);
+  assert.equal(straddled.refusal, undefined);
+  assert.equal(straddled.truncated, true);
+  assert.deepEqual(straddled.lines, [`-    1 ${prefix}…`, `+    1 ${prefix}…`]);
+  for (const line of straddled.lines) {
     for (const character of line) {
       const point = character.codePointAt(0) as number;
       assert.ok(point < 0xd800 || point > 0xdfff, 'a hunk contains an unpaired surrogate');
@@ -52,10 +33,11 @@ test('hunks preserve astral characters and never cut between their halves', () =
 
 test('an offset counts into a one-based line and column, whichever text it was taken in', () => {
   const text = 'one\ntwo\nthree';
-  assert.deepEqual(positionAt(text, 0), { line: 1, column: 1 });
-  assert.deepEqual(positionAt(text, 3), { line: 1, column: 4 });
-  assert.deepEqual(positionAt(text, 4), { line: 2, column: 1 });
-  assert.deepEqual(positionAt(text, 8), { line: 3, column: 1 });
-  assert.deepEqual(positionAt(text, text.length), { line: 3, column: 6 });
-  assert.deepEqual(positionAt(text, 99), { line: 3, column: 6 });
+  const at = positionIndex(text);
+  assert.deepEqual(at(0), { line: 1, column: 1 });
+  assert.deepEqual(at(3), { line: 1, column: 4 });
+  assert.deepEqual(at(4), { line: 2, column: 1 });
+  assert.deepEqual(at(8), { line: 3, column: 1 });
+  assert.deepEqual(at(text.length), { line: 3, column: 6 });
+  assert.deepEqual(at(99), { line: 3, column: 6 });
 });

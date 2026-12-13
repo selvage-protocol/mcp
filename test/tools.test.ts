@@ -190,14 +190,6 @@ test('joining reports the room, the role, the participants and the granted path 
   assert.equal(benchmark.factory.joined[0]?.displayName, 'agent');
 });
 
-test('a failed join reads back without the invite or its key in it', async () => {
-  const benchmark = bench();
-  benchmark.factory.joinError = new Error(`dial failed for ${INVITE}`);
-  const refused = failed(await call(benchmark, 'session_join', { invite: INVITE }));
-  assert.ok(!refused.includes(INVITE), `the invite is a credential: ${refused}`);
-  assert.ok(!refused.includes('a'.repeat(43)), `the key must not survive a refusal: ${refused}`);
-  assert.match(refused, /\[invite\]/);
-});
 
 test('wait_for_change refuses a deadline above its cap and one that is not a count', async () => {
   const benchmark = bench({ engine: new StubEngine({ role: 'guest', listing: [] }) });
@@ -223,6 +215,16 @@ test('every tool that needs a session refuses without one, as a readable error r
     assert.match(refused, /there is no live session/, `${name}: ${refused}`);
     assert.ok(!refused.includes('no-session'), `${name} leaked a code: ${refused}`);
   }
+
+  const joining = bench();
+  joining.factory.joinError = new Error(`dial failed for ${INVITE}`);
+  const refusedJoin = failed(await call(joining, 'session_join', { invite: INVITE }));
+  assert.ok(!refusedJoin.includes(INVITE), `the invite is a credential: ${refusedJoin}`);
+  assert.ok(
+    !refusedJoin.includes(encodeKey(new Uint8Array(32).fill(1))),
+    `the key must not survive a refusal: ${refusedJoin}`,
+  );
+  assert.match(refusedJoin, /\[invite\]/);
 });
 
 test('list_paths answers sorted, and a bounded answer says it was truncated and names the limit', async () => {
@@ -481,23 +483,6 @@ async function joinedAndRead(
   return benchmark;
 }
 
-test('session_host carries the cursor choice to the session too', async () => {
-  const root = await scratch('tools-cursor-host');
-  try {
-    await put(root, 'a.txt', 'one\n');
-    const benchmark = bench();
-    await call(benchmark, 'session_host', {
-      folder: root,
-      server_url: 'ws://room.example',
-      publish_cursor: true,
-    });
-    benchmark.engine.listing = ['a.txt'];
-    await call(benchmark, 'read_file', { path: 'a.txt' });
-    assert.deepEqual(publishes(benchmark.engine), ['setSelection a.txt 0..0']);
-  } finally {
-    await remove(root);
-  }
-});
 
 test('the cursor is published only when the argument or the variable asks for it', async () => {
   assert.deepEqual(
@@ -527,6 +512,18 @@ test('the cursor is published only when the argument or the variable asks for it
       [],
       `${JSON.stringify(value)} is not on`,
     );
+  }
+
+  const root = await scratch('tools-cursor-host');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    const hosted = bench();
+    await call(hosted, 'session_host', { folder: root, server_url: 'ws://room.example', publish_cursor: true });
+    hosted.engine.listing = ['a.txt'];
+    await call(hosted, 'read_file', { path: 'a.txt' });
+    assert.deepEqual(publishes(hosted.engine), ['setSelection a.txt 0..0']);
+  } finally {
+    await remove(root);
   }
 });
 

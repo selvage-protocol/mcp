@@ -460,29 +460,6 @@ test('a second change for a path waits for the write-back before it, and the las
   }
 });
 
-test('a write reaches a nested path through the directories the folder holds', async () => {
-  const root = await scratch('write-nested');
-  const outside = await scratch('write-nested-outside');
-  try {
-    await put(root, 'sub/deep/x.txt', 'inside the folder\n');
-    await put(outside, 'x.txt', 'outside the folder\n');
-
-    assert.deepEqual(await writeGrantedFile(root, 'sub/deep/x.txt', 'from the room\n'), {
-      kind: 'written',
-    });
-    assert.equal(await readFile(join(root, 'sub/deep/x.txt'), 'utf8'), 'from the room\n');
-    assert.equal(await readFile(join(outside, 'x.txt'), 'utf8'), 'outside the folder\n');
-
-    assert.deepEqual(await writeGrantedFile(root, 'sub/elsewhere/x.txt', 'from the room\n'), {
-      kind: 'refused',
-      cause: 'missing',
-    });
-    assert.equal(existsSync(join(root, 'sub/elsewhere')), false);
-  } finally {
-    await remove(root);
-    await remove(outside);
-  }
-});
 
 test('a host keeps its own folder true to an edit it applied, and a guest writes nothing', async () => {
   const root = await scratch('own-edit');
@@ -545,6 +522,17 @@ test('a write into the shared folder resolves the path itself, so a link swapped
     await put(outside, 'x.txt', 'outside the folder\n');
     await put(outside, 'elsewhere.txt', 'outside the folder\n');
 
+    await put(root, 'sub/deep/x.txt', 'inside the folder\n');
+    assert.deepEqual(await writeGrantedFile(root, 'sub/deep/x.txt', 'from the room\n'), {
+      kind: 'written',
+    });
+    assert.equal(await readFile(join(root, 'sub/deep/x.txt'), 'utf8'), 'from the room\n');
+    assert.equal(await readFile(join(outside, 'x.txt'), 'utf8'), 'outside the folder\n');
+    assert.deepEqual(await writeGrantedFile(root, 'sub/elsewhere/x.txt', 'from the room\n'), {
+      kind: 'refused',
+      cause: 'missing',
+    });
+    assert.equal(existsSync(join(root, 'sub/elsewhere')), false);
     await rm(join(root, 'sub'), { recursive: true });
     await symlink(outside, join(root, 'sub'));
     await rm(join(root, 'leaf.txt'));

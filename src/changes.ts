@@ -149,19 +149,6 @@ export interface Position {
   readonly column: number;
 }
 
-export function positionAt(text: string, offset: number): Position {
-  const clamped = Math.max(0, Math.min(offset, text.length));
-  let line = 1;
-  let start = 0;
-  let newline = text.indexOf('\n');
-  while (newline !== -1 && newline < clamped) {
-    line += 1;
-    start = newline + 1;
-    newline = text.indexOf('\n', newline + 1);
-  }
-  return { line, column: clamped - start + 1 };
-}
-
 export function positionIndex(text: string): (offset: number) => Position {
   const starts = lineStartsOf(text);
   return (offset: number): Position => {

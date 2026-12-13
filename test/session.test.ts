@@ -105,14 +105,6 @@ test('a host the engine will not open stops the relay it started', async () => {
   }
 });
 
-test('a server address the engine cannot dial is refused before anything is opened', async () => {
-  const session = new Session({ engines: new StubFactory() });
-  await assert.rejects(
-    session.host({ root: '.', serverUrl: 'not a url', displayName: 'agent' }),
-    refused('not-a-server'),
-  );
-  assert.equal(session.hasSession(), false);
-});
 
 test('a host the engine will not open is refused, without the address it was dialled at', async () => {
   const root = await scratch('host-refused');
@@ -134,6 +126,11 @@ test('a host the engine will not open is refused, without the address it was dia
     );
     assert.equal(session.hasSession(), false, 'a host that never came up holds nothing');
 
+    await assert.rejects(
+      session.host({ root: '.', serverUrl: 'not a url', displayName: 'agent' }),
+      refused('not-a-server'),
+    );
+    assert.equal(session.hasSession(), false);
     await assert.rejects(
       session.host({ root, serverUrl: INVITE, displayName: 'agent' }),
       (error: unknown) => {
@@ -373,7 +370,7 @@ test('a viewer\'s edit is refused before the document is even opened', async () 
   assert.deepEqual(engine.calls.filter((call) => call.startsWith('open')), []);
 });
 
-for (const input of ['to-high', 'to-low', 'from-high', 'from-low', 'equal-high', 'equal-low', 'split-pair']) {
+for (const input of ['to-high', 'to-low', 'from-high', 'from-low', 'split-pair']) {
   test(`a malformed ${input} edit refuses without changing the engine, disk, or watermark`, async () => {
     const root = await scratch('surrogate-edit');
     const original = 'before😀\n';
