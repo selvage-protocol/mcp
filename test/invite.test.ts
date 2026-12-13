@@ -48,3 +48,7 @@ test('pageLink rewrites a client invite to the page link, and hands back links t
   assert.equal(clientAcceptsPageLink(pageLink(fragmentless)), undefined);
 });
 
+test('an invite carrying credentials is handed back unchanged', () => {
+  const source = `wss://user:pass@room.example/session?room=room-1&token=tok-1${KEYS}`;
+  assert.equal(pageLink(source), source);
+});

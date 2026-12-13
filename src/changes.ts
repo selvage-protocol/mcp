@@ -39,7 +39,9 @@ function lineText(text: string, starts: readonly number[], index: number): strin
 
 function lineStart(text: string, offset: number): number {
   const clamped = Math.max(0, Math.min(offset, text.length));
-  return text.lastIndexOf('\n', clamped - 1) + 1;
+  // Offset 0 is its own line start: searching from -1 would clamp to 0 and report a
+  // newline there as the boundary before it.
+  return clamped === 0 ? 0 : text.lastIndexOf('\n', clamped - 1) + 1;
 }
 
 function lineEnd(text: string, offset: number): number {
@@ -63,13 +65,32 @@ export function renderHunk(before: string, after: string): Hunk {
     return { lines: [], truncated: false };
   }
   const starts = lineStartsOf(before);
-
+  const afterStarts = lineStartsOf(after);
   const atBoundary = change.start > 0 && before[change.start - 1] === '\n';
   const from = change.end > change.start || !atBoundary ? lineStart(before, change.start) : change.start;
-  const to = change.end > change.start
-      ? lineEnd(before, change.end - 1)
+  // Deleting the newline between two lines merges them after: extend through the line
+  // the after side runs into. Mirror: a boundary insertion with no newline of its own
+  // joins the following line.
+  const mergedLine =
+    change.end > change.start &&
+    before[change.end - 1] === '\n' &&
+    change.start + change.text.length > 0 &&
+    after[change.start + change.text.length - 1] !== '\n';
+  const boundaryJoin =
+    change.end === change.start &&
+    atBoundary &&
+    change.text !== '' &&
+    !change.text.endsWith('\n') &&
+    change.start < before.length;
+  const to =
+    change.end > change.start
+      ? mergedLine
+        ? lineEnd(before, change.end)
+        : lineEnd(before, change.end - 1)
       : atBoundary
-        ? from
+        ? boundaryJoin
+          ? lineEnd(before, change.start)
+          : from
         : lineEnd(before, change.start);
   const removed = blockLines(before.slice(from, to));
   const inserted = blockLines(before.slice(from, change.start) + change.text + before.slice(change.end, to));
@@ -96,7 +117,11 @@ export function renderHunk(before: string, after: string): Hunk {
   for (let at = contextFrom; at < firstChanged; at += 1) pushContext(at, at + 1);
   for (const [at, text] of removed.entries()) out.push(hunkLine('-', firstChanged + 1 + at, clamp(text)));
   for (const [at, text] of inserted.entries()) out.push(hunkLine('+', firstChanged + 1 + at, clamp(text)));
-  for (let at = lastChanged + 1; at <= contextTo; at += 1) pushContext(at, at + 1 + delta);
+  for (let at = lastChanged + 1; at <= contextTo; at += 1) {
+    // The empty line a trailing newline leaves in the after text is not a line to show.
+    const afterStart = afterStarts[at + delta];
+    if (afterStart !== undefined && afterStart !== after.length) pushContext(at, at + 1 + delta);
+  }
   if (out.length <= MAX_HUNK_LINES) {
     return { lines: out, truncated: cut };
   }

@@ -146,6 +146,24 @@ test('the display name is the argument, then the variable, then the fixed defaul
   }
 });
 
+test('a blank display name or server address falls through to the next fallback', async () => {
+  const root = await scratch('tools-blank-fallback');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    const blankEnv = bench({ env: { SELVAGE_DISPLAY_NAME: '   ', SELVAGE_SERVER_URL: 'ws://env.example' } });
+    const refusedByBlank = await call(blankEnv, 'session_host', { folder: root, display_name: '' });
+    assert.equal(refusedByBlank.isError, undefined, String(refusedByBlank.content[0]?.text));
+    assert.equal(blankEnv.factory.hosted[0]?.displayName, 'agent');
+    assert.equal(blankEnv.factory.hosted[0]?.baseUrl, 'ws://env.example');
+
+    const blankArg = bench({ env: { SELVAGE_SERVER_URL: 'ws://env.example' } });
+    await call(blankArg, 'session_host', { folder: root, server_url: '  ' });
+    assert.equal(blankArg.factory.hosted[0]?.baseUrl, 'ws://env.example', 'a blank argument started the relay instead of using the variable');
+  } finally {
+    await remove(root);
+  }
+});
+
 test('a folder that is not there, or is a file, is a caller error and no walk', async () => {
   const root = await scratch('tools-folder');
   try {

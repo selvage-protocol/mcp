@@ -348,7 +348,7 @@ test('a host puts the room\'s changes on disk, and does not create what the fold
       (rows) => rows.length > 0,
     );
     assert.equal(problems[0]?.path, 'new.txt');
-    assert.equal(problems[0]?.cause, 'missing');
+    assert.equal(problems[0]?.cause, 'not-granted');
     assert.equal(existsSync(join(root, 'new.txt')), false);
   } finally {
     await remove(root);
@@ -689,6 +689,128 @@ test('a room change whose leaf becomes a FIFO in flight is refused, and said in 
     assert.equal(problems[0]?.cause, 'write-failed');
     assert.match(problems[0]?.message ?? '', /is not a file this folder will write/);
     assert.equal(statSync(join(root, 'a.txt')).isFIFO(), true, 'the write-back emptied the leaf');
+  } finally {
+    await remove(root);
+  }
+});
+
+test('a write-back queued in one session does not write into the next session folder', async () => {
+  const first = await scratch('generation-first');
+  const second = await scratch('generation-second');
+  try {
+    const wide = `${'x'.repeat(MAX_GRANT_FILE_BYTES - 32)}\n`;
+    await put(first, 'a.txt', wide);
+    await put(second, 'a.txt', 'folder two original\n');
+    let sessionRef: Session | undefined;
+    let fired = false;
+    const factory = new StubFactory();
+    const engineOne = new StubEngine({
+      role: 'host',
+      invite: INVITE,
+      listing: ['a.txt'],
+      documents: ['a.txt'],
+      texts: new Map([['a.txt', `${'A'.repeat(MAX_GRANT_FILE_BYTES - 32)}\n`]]),
+      // While the first write-back holds the room text it read, a second change queues
+      // behind it and the session is left and a new one hosted over another folder.
+      onText: (path, stub) => {
+        if (!fired) {
+          fired = true;
+          stub.remote(path, 'room one newer\n');
+          stub.emit({ type: 'documentChanged', path });
+          void (async () => {
+            await sessionRef?.leave();
+            factory.hostResult = new StubEngine({
+              role: 'host',
+              invite: INVITE,
+              roomId: 'room-2',
+              listing: ['a.txt'],
+              documents: ['a.txt'],
+              texts: new Map([['a.txt', 'room two text\n']]),
+            });
+            await sessionRef?.host({ root: second, serverUrl: 'ws://room.example', displayName: 'agent' });
+          })();
+        }
+      },
+    });
+    factory.hostResult = engineOne;
+    const session = new Session({ engines: factory, documentWaitMs: 200 });
+    sessionRef = session;
+    await session.host({ root: first, serverUrl: 'ws://room.example', displayName: 'agent' });
+    engineOne.emit({ type: 'documentChanged', path: 'a.txt' });
+    await until(
+      'the second session to be adopted',
+      () => {
+        try {
+          return session.status().roomId;
+        } catch {
+          return '';
+        }
+      },
+      (roomId) => roomId === 'room-2',
+      3_000,
+    );
+    // Give any queued stale callback its chance to run.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    assert.equal(
+      await readFile(join(second, 'a.txt'), 'utf8'),
+      'folder two original\n',
+      'a write-back from the first session wrote into the second folder',
+    );
+    assert.equal(await readFile(join(first, 'a.txt'), 'utf8'), wide, 'a write-back overtaken by the leave still wrote');
+    await session.leave();
+  } finally {
+    await remove(first);
+    await remove(second);
+  }
+});
+
+test('a room change for a path the listing never named does not reach the folder', async () => {
+  const root = await scratch('unlisted-write-back');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    const walked = await enumerateGrant(root);
+    const engine = new StubEngine({
+      role: 'host',
+      invite: INVITE,
+      listing: walked.paths,
+      documents: ['a.txt', 'late.txt'],
+      texts: new Map([
+        ['a.txt', 'one\n'],
+        ['late.txt', 'from the room\n'],
+      ]),
+    });
+    const { session } = await hostOver(root, engine);
+    await put(root, 'late.txt', 'folder late\n');
+    engine.emit({ type: 'documentChanged', path: 'late.txt' });
+    const problems = await until(
+      'the unlisted write-back refusal to be recorded',
+      () => session.status().problems,
+      (rows) => rows.some((row) => row.path === 'late.txt'),
+    );
+    assert.equal(problems.find((row) => row.path === 'late.txt')?.cause, 'not-granted');
+    assert.equal(await readFile(join(root, 'late.txt'), 'utf8'), 'folder late\n');
+  } finally {
+    await remove(root);
+  }
+});
+
+test('a host write of a path the walk never listed is refused and publishes nothing', async () => {
+  const root = await scratch('unlisted-host-write');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    const walked = await enumerateGrant(root);
+    const engine = new StubEngine({
+      role: 'host',
+      invite: INVITE,
+      listing: walked.paths,
+      documents: ['a.txt'],
+      texts: new Map([['a.txt', 'one\n']]),
+    });
+    const { session } = await hostOver(root, engine);
+    await put(root, 'late.txt', 'late folder text\n');
+    await assert.rejects(session.write('late.txt', 'written by the host tool\n'), refused('not-granted'));
+    assert.equal(engine.texts.has('late.txt'), false, 'the unlisted file was seeded into the room');
+    assert.equal(await readFile(join(root, 'late.txt'), 'utf8'), 'late folder text\n');
   } finally {
     await remove(root);
   }

@@ -193,9 +193,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       ...(awareness === undefined ? {} : { awareness_client_id: awareness }), };
 
     if (room === undefined) {
-
+      let roomId = `r-${hex(6)}`;
+      while (rooms.has(roomId)) roomId = `r-${hex(6)}`;
       const minted: Room = {
-        id: `r-${hex(6)}`, token: hex(16), peers: new Set([client.id]), };
+        id: roomId, token: hex(16), peers: new Set([client.id]), };
       rooms.set(minted.id, minted);
       seat(client, minted, peer);
       send(client, event.roomCreated, sessionParams(minted, client, { token: minted.token }));
@@ -279,7 +280,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     const query = new URLSearchParams((upgrade.url ?? '').split('?')[1] ?? '');
     const room = query.get('room') ?? undefined;
     const token = query.get('token') ?? undefined;
-    const id = `p-${hex(8)}`;
+    let id = `p-${hex(8)}`;
+    while (clients.has(id)) {
+      id = `p-${hex(8)}`;
+    }
     const client: Client = {
       id, socket, peer: { peer_id: id, display_name: '' }, seated: false, alive: true, missed: 0, };
     clients.set(id, client);
@@ -314,6 +318,8 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     });
   });
 
+  // Worked out before anything is bound or timed, so a failure here leaks no listener.
+  const host = options.advertiseHost ?? (await advertisedHost());
   const port = await new Promise<number>((bound, failed) => {
     http.once('error', failed);
     http.listen(options.port ?? 0, '0.0.0.0', () => {
@@ -342,13 +348,8 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }
   }, DEFAULT_KEEPALIVE.ping_interval_ms);
 
-  const host = options.advertiseHost ?? (await advertisedHost());
-  let stopped = false;
-  return {
-    baseUrl: `ws://${host}:${String(port)}`,
-    async stop(): Promise<void> {
-      if (stopped) return;
-      stopped = true;
+  let stopping: Promise<void> | undefined;
+  const stopOnce = async (): Promise<void> => {
       clearInterval(keepalive);
       for (const room of rooms.values()) if (room.reap !== undefined) clearTimeout(room.reap);
       rooms.clear();
@@ -357,6 +358,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
         client.socket.terminate();
       }
       clients.clear();
+      http.closeAllConnections();
       for (const server of [sockets, http]) {
         await new Promise<void>((closed) => {
           server.close(() => {
@@ -364,7 +366,14 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
           });
         });
       }
-    }, };
+  };
+  return {
+    baseUrl: `ws://${host}:${String(port)}`,
+    stop(): Promise<void> {
+      stopping ??= stopOnce();
+      return stopping;
+    },
+  };
 }
 
 const CLOSE_CODES: Record<string, number> = {

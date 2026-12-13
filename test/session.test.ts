@@ -625,3 +625,70 @@ test('with the cursor off a read and an edit publish nothing at all', async () =
     [],
   );
 });
+
+test('an edit from a seat no state has committed waits for the role, and a viewer resolution publishes nothing', async () => {
+  const engine = new StubEngine({
+    role: 'viewer',
+    committed: false,
+    listing: ['a.txt'],
+    documents: ['a.txt'],
+    texts: new Map([['a.txt', 'one\n']]),
+    keepalive: { ping_interval_ms: 15_000, awareness_renew_ms: 30, awareness_expire_ms: 15_000 },
+  });
+  const session = new Session({ engines: new StubFactory(engine) });
+  await session.join({ invite: INVITE, displayName: 'agent' });
+  const editing = session.edit('a.txt', { start: 0, end: 3, text: 'ONE' });
+  setTimeout(() => {
+    engine.committed = true;
+  }, 60);
+  await assert.rejects(editing, refused('read-only'));
+  assert.deepEqual(
+    engine.calls.filter((call) => call.startsWith('insert') || call.startsWith('delete')),
+    [],
+    'a speculative edit was published before the seat was committed',
+  );
+  assert.equal(engine.text('a.txt'), 'one\n');
+});
+
+test('a failed join that quotes only the fragment still carries no key', async () => {
+  const factory = new StubFactory();
+  const fragment = INVITE.slice(INVITE.indexOf('#'));
+  factory.joinError = new Error(`dial failed at ${fragment}`);
+  const session = new Session({ engines: factory });
+  let message = '';
+  try {
+    await session.join({ invite: INVITE, displayName: 'agent' });
+  } catch (error: unknown) {
+    message = error instanceof Error ? error.message : String(error);
+  }
+  assert.ok(message !== '', 'the join should have failed');
+  assert.ok(!message.includes('#k='), message);
+  assert.ok(!message.includes('a'.repeat(43)), message);
+});
+
+test('a fault inside adoption leaves no session held and no relay running', async () => {
+  const root = await scratch('adopt-fault');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    let stops = 0;
+    const engine = new StubEngine({ role: 'host', invite: INVITE, listing: ['a.txt'] });
+    engine.session = () => {
+      throw new Error('the relay is not seated');
+    };
+    const session = new Session({
+      engines: new StubFactory(engine),
+      startRelay: async () => ({
+        baseUrl: 'ws://relay.example',
+        stop: async () => {
+          stops += 1;
+        },
+      }),
+    });
+    await assert.rejects(session.host({ root, displayName: 'agent' }), refused('host-failed'));
+    assert.equal(session.hasSession(), false, 'a failed host left a session adopted');
+    assert.equal(stops, 1, 'the relay the failed host started was left running');
+  } finally {
+    await remove(root);
+  }
+});
+

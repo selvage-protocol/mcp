@@ -146,7 +146,7 @@ export interface SessionOptions {
 function makeListing(): SessionListing {
   let paths: readonly string[] = [];
   return {
-    current: () => paths, replace: (next) => {
+    current: () => [...paths], replace: (next) => {
       paths = [...next];
     }, };
 }
@@ -179,6 +179,8 @@ export class Session {
   private readonly mutations = new Map<string, Promise<void>>();
   private readonly baseline = new Map<string, string>();
   private readonly notifyBaseline = new Map<string, string>();
+  private readonly notifyGone = new Set<string>();
+  private listingSet = new Set<string>();
   private lastPeers = new Map<string, string>();
   private pendingPeers = false;
   private pendingListing = false;
@@ -186,6 +188,7 @@ export class Session {
   private readonly waitEnders = new Set<() => void>();
   private readonly notifyLastAt = new Map<string, number>();
   private notifyWindow: number[] = [];
+  private readonly notifyTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private engine: SessionEngine | undefined;
   private mode: Mode | undefined;
   private root: string | undefined;
@@ -202,7 +205,7 @@ export class Session {
     this.startRelay = options.startRelay ?? startHostRelay;
     this.documentWaitMs = options.documentWaitMs ?? 5_000;
     this.grantWaitMs = options.grantWaitMs ?? 250;
-    this.problemLimit = options.problemLimit ?? 20;
+    this.problemLimit = Math.max(0, options.problemLimit ?? 20);
     this.cursorRenewMs = options.cursorRenewMs;
     this.notify = options.notify;
   }
@@ -243,23 +246,40 @@ export class Session {
       await relay?.stop();
       throw new SessionRefused('host-failed', masked(address, errorText(error), '[address]'));
     }
-    this.adopt(engine, {
-      mode: 'host',
-      root,
-      cut: walked.cut,
-      publishCursor: options.publishCursor === true,
-      notifyChanges: options.notifyChanges === true,
-    });
+    // The relay is assigned before adoption, so ending a half-adopted session stops it too.
     this.relay = relay;
-    const invite = engine.inviteUrl();
-    if (invite === undefined) {
-      await this.end();
-      throw new SessionRefused('no-invite', 'the room came up without an invite to hand on');
+    try {
+      this.adopt(engine, {
+        mode: 'host',
+        root,
+        cut: walked.cut,
+        publishCursor: options.publishCursor === true,
+        notifyChanges: options.notifyChanges === true,
+        listingPaths: walked.paths,
+      });
+      const invite = engine.inviteUrl();
+      if (invite === undefined) {
+        await this.end();
+        throw new SessionRefused('no-invite', 'the room came up without an invite to hand on');
+      }
+      return {
+        roomId: engine.session().roomId,
+        role: engine.session().role,
+        inviteUrl: invite,
+        pageUrl: pageLink(invite),
+        paths: walked.paths,
+        cut: walked.cut,
+        participants: this.participants(),
+      };
+    } catch (error: unknown) {
+      if (error instanceof SessionRefused && error.code === 'no-invite') {
+        throw error;
+      }
+      // A fault from adoption onward must not leave a half-adopted session (and its relay)
+      // behind a failed call: ending it is the failed host's cleanup.
+      await this.end().catch(() => undefined);
+      throw new SessionRefused('host-failed', masked(address, errorText(error), '[address]'));
     }
-    return {
-      roomId: engine.session().roomId, role: engine.session().role,
-      inviteUrl: invite, pageUrl: pageLink(invite), paths: walked.paths, cut: walked.cut,
-      participants: this.participants(), };
   }
 
   async join(options: JoinOptions): Promise<JoinedSession> {
@@ -275,16 +295,22 @@ export class Session {
     } catch (error: unknown) {
       throw new SessionRefused('join-failed', masked(invite, errorText(error)));
     }
-    this.adopt(engine, {
-      mode: 'guest',
-      publishCursor: options.publishCursor === true,
-      notifyChanges: options.notifyChanges === true,
-    });
-    await this.settleGrant();
-    const info = engine.session();
-    const paths = this.grantedPaths();
-    return {
-      roomId: info.roomId, role: info.role, participants: this.participants(), paths, pathCount: paths.length, };
+    try {
+      this.adopt(engine, {
+        mode: 'guest',
+        publishCursor: options.publishCursor === true,
+        notifyChanges: options.notifyChanges === true,
+      });
+      await this.settleGrant();
+      const info = engine.session();
+      const paths = this.grantedPaths();
+      return {
+        roomId: info.roomId, role: info.role, participants: this.participants(), paths, pathCount: paths.length, };
+    } catch (error: unknown) {
+      await this.end().catch(() => undefined);
+      if (error instanceof SessionRefused) throw error;
+      throw new SessionRefused('join-failed', masked(invite, errorText(error)));
+    }
   }
 
   status(): SessionStatus {
@@ -303,6 +329,7 @@ export class Session {
 
   private async end(): Promise<void> {
     const engine = this.requireLive('leaving');
+    this.sessionGeneration += 1;
     const mode = this.mode;
     const relay = this.relay;
     this.relay = undefined;
@@ -428,17 +455,20 @@ export class Session {
 
   async read(path: string): Promise<SharedText> {
     const engine = this.requireLive('reading a granted path');
+    const generation = this.sessionGeneration;
     this.assertShared(path);
     await engine.open(path);
     let text: string;
     try {
       await this.awaitDocument(path);
+      if (generation !== this.sessionGeneration || this.engine !== engine) {
+        throw new SessionRefused('no-session', `reading ${path} outlived the session it started in`);
+      }
       text = engine.text(path);
     } finally {
       await engine.close(path);
     }
-
-    this.showCursor(path, 0);
+    this.showCursor(path, 0, engine, generation);
     return { path, text };
   }
 
@@ -458,12 +488,31 @@ export class Session {
   }
 
   async transform(path: string, next: (replica: string) => string): Promise<EditOutcome> {
-    return await chain(this.editing, path, () => this.editNow(path, next));
+    const generation = this.sessionGeneration;
+    return await chain(this.editing, path, () => this.editNow(path, next, generation));
   }
 
-  private async editNow(path: string, next: (replica: string) => string): Promise<EditOutcome> {
+  private async editNow(
+    path: string,
+    next: (replica: string) => string,
+    generation: number,
+  ): Promise<EditOutcome> {
+    if (generation !== this.sessionGeneration) {
+      throw new SessionRefused('no-session', `editing ${path} outlived the session it started in`);
+    }
     const engine = this.requireLive('editing a document');
-    if (engine.session().role === 'viewer') {
+    // Settle an uncommitted seat first: it may yet resolve as a viewer, and the
+    // engine discards speculative edits then, after this server already published.
+    if (engine.appliedRole() === undefined) {
+      if (!(await this.awaitSeat(engine))) {
+        throw new SessionRefused('timed-out',
+          `no state has committed this seat within ${this.seatWaitMs(engine)} ms, so whether it may edit ${path} is not known yet`);
+      }
+      if (generation !== this.sessionGeneration || this.engine !== engine) {
+        throw new SessionRefused('no-session', `editing ${path} outlived the session it started in`);
+      }
+    }
+    if (engine.appliedRole() === 'viewer') {
       throw new SessionRefused('read-only',
         `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`);
     }
@@ -473,6 +522,9 @@ export class Session {
     let caret: number | undefined;
     try {
       await this.awaitDocument(path);
+      if (generation !== this.sessionGeneration || this.engine !== engine) {
+        throw new SessionRefused('no-session', `editing ${path} outlived the session it started in`);
+      }
       const replica = engine.text(path);
       wanted = next(replica);
       if (hasLoneSurrogate(replica) || hasLoneSurrogate(wanted)) {
@@ -491,10 +543,10 @@ export class Session {
     } finally {
       await engine.close(path);
     }
-    if (caret !== undefined) this.showCursor(path, caret);
-
-    this.baseline.set(path, wanted);
-    return { path, length: wanted.length, disk: await this.keepWorkingCopy(path, wanted) };
+    const stale = generation !== this.sessionGeneration || this.engine !== engine;
+    if (caret !== undefined && !stale) this.showCursor(path, caret, engine, generation);
+    if (!stale) this.baseline.set(path, wanted);
+    return { path, length: wanted.length, disk: await this.keepWorkingCopy(path, wanted, engine, generation) };
   }
 
   async rename(displayName: string): Promise<void> {
@@ -522,8 +574,10 @@ export class Session {
       readonly cut?: GrantCut;
       readonly publishCursor: boolean;
       readonly notifyChanges: boolean;
+      readonly listingPaths?: readonly string[];
     },
   ): void {
+    this.sessionGeneration += 1;
     this.resetSessionState();
     this.engine = engine;
     this.mode = state.mode;
@@ -533,8 +587,15 @@ export class Session {
     this.cursorEnabled = state.publishCursor;
     this.notifyEnabled = state.notifyChanges;
     this.lastPeers = new Map(engine.session().peers.map((peer) => [peer.peer_id, peer.display_name]));
+    // A host's listing is the walk it just handed the engine, which the replica may not
+    // report back yet; a guest's is whatever its state already carries, and `grantChanged`
+    // rebuilds this set when the rest arrives.
+    this.listingSet = new Set(state.listingPaths ?? engine.grantedPaths());
     engine.on((event) => {
-      this.noteEvent(event);
+      // A stale engine's late event must not land in whatever session follows it.
+      if (this.engine === engine) {
+        this.noteEvent(event);
+      }
     });
   }
 
@@ -547,17 +608,19 @@ export class Session {
     this.cursor = undefined;
     this.baseline.clear();
     this.notifyBaseline.clear();
+    this.notifyGone.clear();
+    this.listingSet.clear();
     this.lastPeers.clear();
     this.pendingPeers = false;
     this.pendingListing = false;
     this.notifyLastAt.clear();
+    this.clearNotifyTimers();
     this.notifyWindow = [];
   }
 
-  private showCursor(path: string, at: number): void {
+  private showCursor(path: string, at: number, engine: SessionEngine, generation: number): void {
     if (!this.cursorEnabled) return;
-    const engine = this.engine;
-    if (engine === undefined) return;
+    if (this.engine !== engine || generation !== this.sessionGeneration) return;
     this.cursor = { path, at };
     engine.setSelection(path, { anchor: at, head: at });
     this.armCursorRenewal();
@@ -625,6 +688,7 @@ export class Session {
         break;
       case 'grantChanged': this.live = true;
         this.pendingListing = true;
+        this.listingSet = new Set(this.engine?.grantedPaths() ?? []);
         this.wakeWaiters();
         break;
       case 'peersChanged': {
@@ -646,10 +710,19 @@ export class Session {
   }
 
   private async applyFromRoom(path: string): Promise<void> {
+    const generation = this.sessionGeneration;
+    const engineAtSchedule = this.engine;
+    const rootAtSchedule = this.root;
     await chain(this.writing, path, async () => {
-      const engine = this.engine;
-      const root = this.root;
-      if (engine === undefined || root === undefined) return;
+      if (generation !== this.sessionGeneration || this.engine !== engineAtSchedule ||
+          engineAtSchedule === undefined || rootAtSchedule === undefined) return;
+      const engine = engineAtSchedule;
+      const root = rootAtSchedule;
+      if (!this.listingSet.has(path)) {
+        this.note(path, 'not-granted',
+          `the room changed ${path}, which is not in the room's listing, so this folder was left alone`);
+        return;
+      }
       try {
         await this.writeBack(root, path, `the room changed ${path}, which this folder will not resolve`, () => {
           if (!engine.has(path)) {
@@ -657,10 +730,13 @@ export class Session {
               `the room changed ${path} and this replica holds no document for it, so the folder was left alone`);
             return undefined;
           }
-          return engine.text(path);
+          const text = engine.text(path);
+          return generation === this.sessionGeneration && this.engine === engine ? text : undefined;
         });
       } catch (error: unknown) {
-        this.note(path, 'write-failed', `the room changed ${path} and writing it failed: ${errorText(error)}`);
+        if (generation === this.sessionGeneration && this.engine === engine) {
+          this.note(path, 'write-failed', `the room changed ${path} and writing it failed: ${errorText(error)}`);
+        }
       }
     });
   }
@@ -690,21 +766,22 @@ export class Session {
     for (const path of documents) {
       if (generation !== this.sessionGeneration) return;
       try {
-        await this.seedDocument(path, true, granted, generation);
+        await this.seedDocument(path, granted, generation);
       } catch (error: unknown) {
         this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${errorText(error)}`);
       }
     }
   }
 
-  private async seedDocument(path: string, fromRoom: boolean, granted?: ReadonlySet<string>,
-    generation?: number): Promise<void> {
+  private async seedDocument(path: string, granted?: ReadonlySet<string>, generation?: number): Promise<void> {
     const engine = this.requireLive('seeding a document');
     const root = this.root;
     if (root === undefined || engine.has(path)) return;
-
+    // A seed is gated on the listing whenever it would pull a folder file into a replica
+    // that holds nothing for the path, whoever asked.
     if (generation !== undefined && generation !== this.sessionGeneration) return;
-    if (fromRoom && !(granted ?? new Set(this.grantedPaths())).has(path)) {
+    const effectiveGeneration = generation ?? this.sessionGeneration;
+    if (!(granted ?? this.listingSet).has(path)) {
       throw new SessionRefused('not-granted',
         `${path} is not in the room's listing, so this host will not seed it from its folder`);
     }
@@ -713,7 +790,7 @@ export class Session {
       await inFlight;
       return;
     }
-    const seed = this.readAndSeed(engine, root, path);
+    const seed = this.readAndSeed(engine, root, path, effectiveGeneration);
     this.seeding.set(path, seed);
     try {
       await seed;
@@ -722,28 +799,34 @@ export class Session {
     }
   }
 
-  private async readAndSeed(engine: SessionEngine, root: string, path: string): Promise<void> {
+  private async readAndSeed(
+    engine: SessionEngine,
+    root: string,
+    path: string,
+    generation: number,
+  ): Promise<void> {
     const read = await readGrantedFile(root, path);
     if (read.kind === 'refused') {
       throw new SessionRefused(read.cause, `${path} is in the room's open set and the grant will not read it`);
     }
-
+    if (generation !== this.sessionGeneration || this.engine !== engine) return;
     if (engine.has(path)) return;
     engine.insert(path, 0, toCrdt(read.text));
 
-    this.baseline.set(path, engine.text(path));
+    const seeded = engine.text(path);
+    if (generation === this.sessionGeneration && this.engine === engine) this.baseline.set(path, seeded);
   }
 
   private async awaitDocument(path: string): Promise<void> {
     const engine = this.requireLive('waiting for a document');
-    if (this.mode === 'host') await this.seedDocument(path, false);
+    if (this.mode === 'host') await this.seedDocument(path);
     if (engine.has(path)) return;
-    if (!(await this.awaitSeat())) {
+    if (!(await this.awaitSeat(engine))) {
       throw new SessionRefused('timed-out',
-        `no state has committed this seat within ${this.seatWaitMs()} ms, so nothing this seat publishes has reached the room and ${path} was never asked for: a host may take its own awareness_renew_ms to answer an announcement`,
+        `no state has committed this seat within ${this.seatWaitMs(engine)} ms, so nothing this seat publishes has reached the room and ${path} was never asked for: a host may take its own awareness_renew_ms to answer an announcement`,
       );
     }
-    const arrived = await this.until(() => this.engine?.has(path) === true, this.documentWaitMs);
+    const arrived = await this.until(() => engine.has(path), this.documentWaitMs);
     if (!arrived) {
       const open = engine.session().documents;
       throw new SessionRefused('timed-out',
@@ -752,30 +835,40 @@ export class Session {
     }
   }
 
-  private async awaitSeat(): Promise<boolean> {
-    if (this.seatCommitted()) return true;
-    return await this.until(() => this.seatCommitted(), this.seatWaitMs());
+  // An uncommitted seat publishes nothing, holds included. Ask for a
+  // document only after commit.
+  private async awaitSeat(engine: SessionEngine): Promise<boolean> {
+    if (this.seatCommitted(engine)) return true;
+    return await this.until(() => this.seatCommitted(engine), this.seatWaitMs(engine));
   }
 
-  private seatCommitted(): boolean {
-    return this.engine?.appliedRole() !== undefined;
+  private seatCommitted(engine: SessionEngine): boolean {
+    return engine.appliedRole() !== undefined;
   }
 
-  private seatWaitMs(): number {
-    const renew = this.roomRenewMs();
-    return renew === undefined ? this.documentWaitMs : renew + SEAT_MARGIN_MS;
+  private seatWaitMs(engine: SessionEngine): number {
+    const renew = engine.session().keepalive.awareness_renew_ms;
+    return typeof renew === 'number' && renew > 0 ? renew + SEAT_MARGIN_MS : this.documentWaitMs;
   }
 
-  private async keepWorkingCopy(path: string, text: string): Promise<EditOutcome['disk']> {
+  private async keepWorkingCopy(
+    path: string,
+    text: string,
+    engineAtCall: SessionEngine,
+    generation: number,
+  ): Promise<EditOutcome['disk']> {
     const root = this.root;
     if (root === undefined) return 'none';
     return chain(this.writing, path, async () => {
-      const engine = this.engine;
-      const wanted = engine !== undefined && engine.has(path) ? engine.text(path) : text;
+      if (generation !== this.sessionGeneration || this.engine !== engineAtCall) return 'refused';
+      const wanted = engineAtCall.has(path) ? engineAtCall.text(path) : text;
       try {
-        return await this.writeBack(root, path, `${path} holds the edit in the room and this folder would not resolve it`, () => wanted);
+        return await this.writeBack(root, path, `${path} holds the edit in the room and this folder would not resolve it`, () =>
+          generation === this.sessionGeneration && this.engine === engineAtCall ? wanted : undefined);
       } catch (error: unknown) {
-        this.note(path, 'write-failed', `${path} holds the edit in the room and writing it failed: ${errorText(error)}`);
+        if (generation === this.sessionGeneration && this.engine === engineAtCall) {
+          this.note(path, 'write-failed', `${path} holds the edit in the room and writing it failed: ${errorText(error)}`);
+        }
         return 'refused';
       }
     });
@@ -836,40 +929,82 @@ export class Session {
     const engine = this.engine;
     if (this.notifyEnabled && this.notify !== undefined && engine !== undefined && engine.has(path)) {
       const current = engine.text(path);
-
-      const before = this.notifyBaseline.get(path) ?? this.baseline.get(path);
+      const before = this.notifyGone.has(path)
+        ? undefined
+        : (this.notifyBaseline.get(path) ?? this.baseline.get(path));
       if (before === undefined) {
         if (hasLoneSurrogate(current)) {
           this.note(path, 'bad-change', 'cannot report text containing an unpaired UTF-16 surrogate');
         } else {
-          this.notifyBaseline.set(path, current);
-          this.emitDocument(path, current.length, [], false, true);
+          if (this.emitDocument(path, current.length, [], false, true)) {
+            this.notifyBaseline.set(path, current);
+            this.notifyGone.delete(path);
+          }
         }
       } else {
         const hunk = renderHunk(before, current);
         if (hunk.refusal !== undefined) {
           this.note(path, 'bad-change', hunk.refusal);
         } else {
-          this.notifyBaseline.set(path, current);
-          if (hunk.lines.length > 0) this.emitDocument(path, current.length, hunk.lines, hunk.truncated, false);
-        }
+          if (hunk.lines.length > 0) {
+            if (this.emitDocument(path, current.length, hunk.lines, hunk.truncated, false)) {
+              this.notifyBaseline.set(path, current);
+            }
+          } else {
+            this.notifyBaseline.set(path, current);
+          }
       }
+      }
+    } else if (engine !== undefined && !engine.has(path)) {
+      // The document is gone: its next arrival is an arrival again, not a change
+      // diffed from the text it replaced.
+      this.notifyBaseline.delete(path);
+      this.notifyGone.add(path);
     }
     this.wakeWaiters();
   }
 
   private emitDocument(path: string, length: number, hunk: readonly string[],
-    truncated: boolean, appeared: boolean): void {
+    truncated: boolean, appeared: boolean): boolean {
     const notify = this.notify;
-    if (notify === undefined) return;
-    const now = Date.now();
-    const last = this.notifyLastAt.get(path);
-    if (last !== undefined && now - last < NOTIFY_PER_PATH_MS) return;
-    this.notifyWindow = this.notifyWindow.filter((at) => now - at < NOTIFY_WINDOW_MS);
-    if (this.notifyWindow.length >= NOTIFY_MAX_PER_WINDOW) return;
-    this.notifyLastAt.set(path, now);
-    this.notifyWindow.push(now);
+    if (notify === undefined) return false;
+    if (!this.admitNotify(path)) {
+      this.scheduleNotifyRetry(path);
+      return false;
+    }
     notify({ kind: 'document', path, length, hunk, truncated, appeared });
+    return true;
+  }
+
+  private scheduleNotifyRetry(path: string): void {
+    if (this.notifyTimers.has(path)) return;
+    const generation = this.sessionGeneration;
+    const engine = this.engine;
+    const timer = setTimeout(() => {
+      this.notifyTimers.delete(path);
+      if (generation !== this.sessionGeneration || this.engine !== engine) return;
+      this.recordDocument(path);
+    }, NOTIFY_PER_PATH_MS);
+    timer.unref();
+    this.notifyTimers.set(path, timer);
+  }
+
+  private clearNotifyTimers(): void {
+    for (const timer of this.notifyTimers.values()) clearTimeout(timer);
+    this.notifyTimers.clear();
+  }
+
+  private admitNotify(path: string | undefined): boolean {
+    const now = Date.now();
+    if (path !== undefined) {
+      const last = this.notifyLastAt.get(path);
+      if (last !== undefined && now - last < NOTIFY_PER_PATH_MS) return false;
+    }
+    this.notifyWindow = this.notifyWindow.filter((at) => now - at < NOTIFY_WINDOW_MS);
+    if (this.notifyWindow.length >= NOTIFY_MAX_PER_WINDOW) return false;
+    if (path !== undefined) this.notifyLastAt.set(path, now);
+    this.notifyWindow.push(now);
+    return true;
   }
 
   private recordPeers(peers: readonly PeerInfo[]): void {
@@ -879,7 +1014,7 @@ export class Session {
     this.lastPeers = now;
     if (joined.length === 0 && left.length === 0) return;
     this.pendingPeers = true;
-    if (this.notifyEnabled && this.notify !== undefined) {
+    if (this.notifyEnabled && this.notify !== undefined && this.admitNotify(undefined)) {
       this.notify({
         kind: 'peers', joined: joined.slice(0, NOTIFY_MAX_NAMES).map(([, name]) => name),
         left: left.slice(0, NOTIFY_MAX_NAMES).map(([, name]) => name), });
@@ -891,12 +1026,15 @@ export class Session {
     const engine = this.requireLive('waiting for a change');
     const watched = [...new Set(watch ?? this.defaultWatch())];
     const changes: PathChange[] = [];
-    const committed: string[] = [];
-    let bytes = 0;
+    const committed: { readonly path: string; readonly after: string | undefined }[] = [];
+    // Reserve for the report's own lines (summary, omission and roster lines), which
+    // `sizeOfChange` does not count.
+    let bytes = 512;
     let omitted = 0;
     for (const path of watched) {
-      const change = this.changeFor(path, engine);
-      if (change === undefined) continue;
+      const found = this.changeFor(path, engine);
+      if (found === undefined) continue;
+      const change = found.change;
       const size = sizeOfChange(change);
       if (changes.length > 0 && bytes + size > MAX_REPORT_BYTES) {
         omitted += 1;
@@ -904,7 +1042,17 @@ export class Session {
       }
       changes.push(change);
       bytes += size;
-      committed.push(path);
+      committed.push({ path, after: found.after });
+    }
+    if (changes.length === 1 && bytes > MAX_REPORT_BYTES && (changes[0]?.hunk.length ?? 0) > 0) {
+      // One change is always admitted; if it alone busts the bound (a hunk of long
+      // multi-byte lines can), its lines are cut until the report fits, and said so.
+      const only = changes[0] as PathChange;
+      const fitted = [...only.hunk];
+      while (fitted.length > 1 && bytes > MAX_REPORT_BYTES) {
+        bytes -= Buffer.byteLength(fitted.pop() as string, 'utf8') + 1;
+      }
+      changes[0] = { ...only, hunk: fitted, truncated: true };
     }
     const peers = includeRoster && this.pendingPeers;
     const listing = includeRoster && this.pendingListing;
@@ -913,11 +1061,13 @@ export class Session {
       return this.live ? undefined : this.report(watched, { ended: true }, engine.session());
     }
     const info = engine.session();
-    for (const path of committed) {
-      if (engine.has(path)) {
-        this.baseline.set(path, engine.text(path));
-      } else {
+    // The watermark moves to the text each hunk was computed from, never a re-read: a
+    // change landing during this loop is the next wait's to report, not this one's to skip.
+    for (const { path, after } of committed) {
+      if (after === undefined) {
         this.baseline.delete(path);
+      } else {
+        this.baseline.set(path, after);
       }
     }
     if (peers) this.pendingPeers = false;
@@ -925,26 +1075,29 @@ export class Session {
     return this.report(watched, { changes, peersChanged: peers, listingChanged: listing, omitted }, info);
   }
 
-  private changeFor(path: string, engine: SessionEngine): PathChange | undefined {
+  private changeFor(
+    path: string,
+    engine: SessionEngine,
+  ): { readonly change: PathChange; readonly after: string | undefined } | undefined {
     const before = this.baseline.get(path);
     if (!engine.has(path)) {
       return before === undefined
         ? undefined
-        : { path, kind: 'disappeared', length: 0, hunk: [], truncated: false };
+        : { change: { path, kind: 'disappeared', length: 0, hunk: [], truncated: false }, after: undefined };
     }
     const after = engine.text(path);
     if (before === undefined) {
       if (hasLoneSurrogate(after)) {
         throw new SessionRefused('bad-change', `${path}: cannot report text containing an unpaired UTF-16 surrogate`);
       }
-      return { path, kind: 'appeared', length: after.length, hunk: [], truncated: false };
+      return { change: { path, kind: 'appeared', length: after.length, hunk: [], truncated: false }, after };
     }
     const hunk = renderHunk(before, after);
     if (hunk.refusal !== undefined) {
       throw new SessionRefused('bad-change', `${path}: ${hunk.refusal}`);
     }
     if (hunk.lines.length === 0) return undefined;
-    return { path, kind: 'changed', length: after.length, hunk: hunk.lines, truncated: hunk.truncated };
+    return { change: { path, kind: 'changed', length: after.length, hunk: hunk.lines, truncated: hunk.truncated }, after };
   }
 
   private defaultWatch(): readonly string[] {
@@ -988,7 +1141,7 @@ const NOTIFY_WINDOW_MS = 1_000;
 const NOTIFY_MAX_NAMES = 8;
 
 function sizeOfChange(change: PathChange): number {
-  let total = Buffer.byteLength(change.path, 'utf8') + 1;
+  let total = Buffer.byteLength(change.path, 'utf8') + 80;
   for (const line of change.hunk) total += Buffer.byteLength(line, 'utf8') + 1;
   return total;
 }
@@ -1035,5 +1188,30 @@ function errorText(error: unknown): string {
 }
 
 function masked(secret: string, text: string, placeholder = '[invite]'): string {
-  return secret === '' ? text : text.split(secret).join(placeholder);
+  if (secret === '') {
+    return text;
+  }
+  // The fragment and the token value are the credential-bearing parts, and they survive a
+  // rewrite between the invite's page and wire spellings even when the whole string does
+  // not. Long values only: a short token is a substring the world is full of.
+  const parts = [secret];
+  const hash = secret.indexOf('#');
+  if (hash !== -1 && secret.length - hash > 8) {
+    parts.push(secret.slice(hash));
+    for (const pair of secret.slice(hash + 1).split('&')) {
+      const value = pair.slice(pair.indexOf('=') + 1);
+      if (pair.includes('=') && value.length > 8) {
+        parts.push(pair, value);
+      }
+    }
+  }
+  const token = /[?&]token=([^&#\s]+)/.exec(secret)?.[1];
+  if (token !== undefined && token.length > 8) {
+    parts.push(token);
+  }
+  let out = text;
+  for (const part of parts) {
+    out = out.split(part).join(placeholder);
+  }
+  return out;
 }

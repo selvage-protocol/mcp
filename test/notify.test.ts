@@ -175,3 +175,59 @@ test('malformed notifications keep both baselines and the rate window for valid 
   const report = await session.waitForChange({ timeoutMs: 100 });
   assert.deepEqual(report.changes[0]?.hunk, ['-    1 before😀', '+    1 recovered😀']);
 });
+
+
+test('a change the rate gate drops is announced when the window opens, with the dropped delta in it', async () => {
+  const engine = stub();
+  const activities: Activity[] = [];
+  const session = await announcing(engine, activities);
+  await session.edit('a.txt', { start: 0, end: 3, text: 'ONE' });
+  fromRoom(engine, 'a.txt', 'ONE\nTWO\nthree\n');
+  fromRoom(engine, 'a.txt', 'ONE\nTWO\nTHREE\n');
+  assert.equal(activities.length, 1, 'the burst itself is still one announcement');
+  // The trailing announcement lands when the per-path window opens.
+  for (let at = 0; at < 40 && activities.length < 2; at += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.equal(activities.length, 2, 'the dropped change was never announced');
+  const trailing = activities[1];
+  assert.ok(trailing?.kind === 'document');
+  assert.deepEqual(trailing?.kind === 'document' ? trailing.hunk : undefined, [
+    '     1 ONE',
+    '     2 TWO',
+    '-    3 three',
+    '+    3 THREE',
+  ]);
+});
+
+test('roster announcements share the room window: a flapping roster cannot storm the client', async () => {
+  const engine = stub();
+  const activities: Activity[] = [];
+  await announcing(engine, activities);
+  for (let at = 0; at < 30; at += 1) {
+    engine.peers = [peer(`p${String(at)}`, `guest${String(at)}`, 'guest')];
+    engine.emit({ type: 'peersChanged', peers: [...engine.peers] });
+    engine.peers = [];
+    engine.emit({ type: 'peersChanged', peers: [] });
+  }
+  assert.ok(activities.length > 0, 'no roster announcement got through at all');
+  assert.ok(activities.length <= 20, `${activities.length} roster announcements in one window`);
+  assert.ok(activities.every((activity) => activity.kind === 'peers'));
+});
+
+test('a document that disappears and returns is announced as an arrival again', async () => {
+  const engine = stub();
+  const activities: Activity[] = [];
+  await announcing(engine, activities);
+  fromRoom(engine, 'a.txt', 'ONE\ntwo\nthree\n');
+  assert.equal(activities.length, 1);
+  engine.texts.delete('a.txt');
+  engine.emit({ type: 'documentChanged', path: 'a.txt' });
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  fromRoom(engine, 'a.txt', 'back\n');
+  assert.equal(activities.length, 2);
+  const arrived = activities[1];
+  assert.ok(arrived?.kind === 'document');
+  assert.equal(arrived?.kind === 'document' ? arrived.appeared : undefined, true);
+  assert.deepEqual(arrived?.kind === 'document' ? arrived.hunk : undefined, []);
+});

@@ -278,6 +278,8 @@ async function readLeaf(name: string, ignores: readonly IgnoreSource[], path: st
   try {
     const bytes = await handle.readFile().catch(() => undefined);
     if (bytes === undefined) return refused('missing');
+    // Judged again from the bytes: a file grown since sizing is refused here.
+    if (bytes.length > MAX_GRANT_FILE_BYTES) return refused('too-large');
     const text = decodableText(bytes);
     return text === undefined ? refused('binary') : { kind: 'text', text };
   } finally {
