@@ -285,6 +285,7 @@ test('a malformed arrival is refused and repair remains an arrival', async () =>
   const engine = new StubEngine({ listing: ['a.txt'], texts: new Map([['a.txt', '\ud800']]) });
   const session = await joined(engine);
   await assert.rejects(session.waitForChange({ timeoutMs: 100 }), { name: 'SessionRefused', code: 'bad-change' });
+  await assert.rejects(session.waitForChange({ timeoutMs: 100 }), { name: 'SessionRefused', code: 'bad-change' });
   fromRoom(engine, 'a.txt', '😀');
   const report = await session.waitForChange({ timeoutMs: 100 });
   assert.equal(report.changes[0]?.kind, 'appeared');
@@ -309,4 +310,67 @@ test('a report over its byte bound is cut to fit and says so', async () => {
   assert.equal(change.truncated, true);
   const hunkBytes = change.hunk.reduce((sum, line) => sum + Buffer.byteLength(line, 'utf8') + 1, 0);
   assert.ok(hunkBytes <= 16 * 1024, `one hunk carried ${hunkBytes} bytes, over the report bound`);
+});
+test('an explicit wait still sweeps a path an earlier explicit wait did not watch', async () => {
+  const engine = new StubEngine({
+    listing: ['a.txt', 'b.txt'],
+    documents: ['a.txt', 'b.txt'],
+    texts: new Map([
+      ['a.txt', 'one\n'],
+      ['b.txt', 'two\n'],
+    ]),
+  });
+  const session = await joined(engine);
+  const first = await session.waitForChange({ paths: ['a.txt'], timeoutMs: 100 });
+  assert.deepEqual(
+    first.changes.map((change) => change.path),
+    ['a.txt'],
+  );
+  const second = await session.waitForChange({ paths: ['b.txt'], timeoutMs: 100 });
+  assert.deepEqual(
+    second.changes.map((change) => change.path),
+    ['b.txt'],
+  );
+  assert.equal(second.changes[0]?.kind, 'appeared');
+});
+
+test('an appearance the report bound cuts stays pending for the next wait', async () => {
+  const paths = Array.from({ length: 2000 }, (_, at) => `doc-${at}.txt`);
+  const engine = new StubEngine({
+    listing: paths,
+    documents: paths,
+    texts: new Map(paths.map((path) => [path, 'body\n'])),
+  });
+  const session = await joined(engine);
+  const reported = new Set<string>();
+  let report = await session.waitForChange({ timeoutMs: 100 });
+  assert.ok(report.omitted > 0, 'two thousand arrivals do not fit one report');
+  assert.ok(report.changes.length > 0 && report.changes.length < paths.length);
+  for (const change of report.changes) reported.add(change.path);
+  // Each cut arrival stays pending: later waits drain the rest, each exactly once.
+  for (let round = 0; report.omitted > 0 && round < 100; round += 1) {
+    report = await session.waitForChange({ timeoutMs: 100 });
+    for (const change of report.changes) {
+      assert.ok(!reported.has(change.path), `${change.path} is reported twice`);
+      reported.add(change.path);
+    }
+  }
+  assert.equal(report.omitted, 0, 'every cut arrival is eventually reported');
+  assert.equal(reported.size, paths.length, 'every arrival is reported exactly once');
+});
+
+test('a revert to the pre-edit text is reported though no event named it', async () => {
+  const engine = new StubEngine({
+    listing: ['a.txt'],
+    documents: ['a.txt'],
+    texts: new Map([['a.txt', 'before\n']]),
+  });
+  const session = await joined(engine);
+  await session.write('a.txt', 'after\n');
+  // The facade's text cache still holds "before" (own writes do not update it), so the room
+  // reverting to exactly that text emits no documentChanged in the real engine. The stub
+  // says nothing either, and the wait must still see the revert at its entry check.
+  engine.remote('a.txt', 'before\n');
+  const report = await session.waitForChange({ timeoutMs: 100 });
+  assert.deepEqual(report.changes[0]?.hunk, ['-    1 after', '+    1 before']);
 });

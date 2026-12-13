@@ -445,6 +445,29 @@ test('edit_file refuses a new_string that writes a piece of the document again',
   assert.equal(target.text('a.txt'), '# Notes\n\n- [ ] one\n\n- [x] one\n\nthe end\n');
 });
 
+test('edit_file refuses a pair the removal itself joins', async () => {
+  const body = 'a\nOLD\nc\n';
+  const target = new StubEngine({
+    role: 'host',
+    listing: ['a.txt'],
+    texts: new Map([['a.txt', body]]),
+  });
+  const benchmark = bench({ engine: target, session: { grantWaitMs: 0 } });
+  await call(benchmark, 'session_join', { invite: INVITE });
+
+  // Deleting "OLD\n" joins "a" to "c" in the kept text, so writing them back as a pair would
+  // write a piece of the document again even though no such pair stands in the document today.
+  const refused = failed(
+    await call(benchmark, 'edit_file', {
+      path: 'a.txt',
+      old_string: 'OLD\n',
+      new_string: 'a\nc',
+    }),
+  );
+  assert.match(refused, /writes "a" and "c" again/);
+  assert.equal(target.text('a.txt'), body, 'a refusal changes nothing');
+});
+
 test('list_participants resolves a peer cursor to a line and column in the document it names', async () => {
   const root = await scratch('tools-seats-cursor');
   try {

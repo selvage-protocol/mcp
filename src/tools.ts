@@ -288,21 +288,47 @@ function leaveTool(session: Session): ToolDefinition {
     }), };
 }
 
+function lowerBound(sorted: readonly string[], target: string): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((sorted[middle] ?? '') < target) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+function prefixEnd(sorted: readonly string[], prefix: string, from: number): number {
+  let low = from;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if ((sorted[middle] ?? '').startsWith(prefix)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 function listPaths(session: Session, args: Readonly<Record<string, unknown>>): CallToolResult {
   const limit = boundedInt(args, 'limit', DEFAULT_PATH_LIMIT, MAX_PATH_LIMIT, 'paths', 'paths this tool answers with at most');
   if (typeof limit !== 'number') return limit;
   const prefix = optionalText(args, 'prefix') ?? '';
-  const matching = session.grantedPaths().filter((path) => path.startsWith(prefix)).sort();
-  if (matching.length === 0) {
+  // The sorted listing is the session's cached view: the matching block is found by two
+  // binary searches and sliced, instead of filtering and sorting the whole grant per answer.
+  const sorted = session.sortedGrantedPaths();
+  const from = lowerBound(sorted, prefix);
+  const matching = prefixEnd(sorted, prefix, from) - from;
+  if (matching === 0) {
     return answer(prefix === ''
         ? 'the room granted no paths'
         : `no granted path starts with ${shownLine(prefix)}`);
   }
-  const shown = matching.slice(0, limit);
+  const shown = sorted.slice(from, from + Math.min(limit, matching));
   const lines = [...shown];
-  if (matching.length > shown.length) {
+  if (matching > shown.length) {
     lines.push(
-      `(truncated: showing ${shown.length} of the ${matching.length} granted paths that match; raise "limit" to at most ${MAX_PATH_LIMIT}, or narrow "prefix")`,
+      `(truncated: showing ${shown.length} of the ${matching} granted paths that match; raise "limit" to at most ${MAX_PATH_LIMIT}, or narrow "prefix")`,
     );
   }
   return answer(lines.join('\n'));
@@ -328,31 +354,231 @@ function readFileTool(session: Session): ToolDefinition {
     }), };
 }
 
-function matchCount(hay: string, needle: string): number {
+function matchScan(hay: string, needle: string): { count: number; first: number } {
   let count = 0;
-  let at = hay.indexOf(needle);
-  while (at !== -1) {
+  let first = -1;
+  scanOccurrences(hay, needle, (at) => {
+    if (first === -1) {
+      first = at;
+    }
     count += 1;
-    at = hay.indexOf(needle, at + 1);
+  });
+  return { count, first };
+}
+
+/**
+ * Where to anchor a search for `needle` in `hay`: the position of a character pair that is rare
+ * in sampled windows of `hay`, or -1 when the plain scan is already the right tool. A long
+ * needle whose prefix repeats at every line makes `indexOf` verify a candidate at every
+ * repetition; anchoring on a rare pair and verifying by slice equality visits only the
+ * positions that pair actually occurs at. The choice affects only speed, never which
+ * occurrences are found.
+ */
+function anchorPosition(hay: string, needle: string): number {
+  if (needle.length < 4 || hay.length < 8192) {
+    return -1;
   }
-  return count;
+  const counts = new Uint32Array(128 * 128);
+  const window = 4096;
+  const starts = [0, Math.max(0, Math.floor((hay.length - window) / 2)), Math.max(0, hay.length - window)];
+  for (const start of starts) {
+    const end = Math.min(hay.length, start + window);
+    for (let at = start; at + 1 < end; at += 1) {
+      const first = hay.charCodeAt(at);
+      const second = hay.charCodeAt(at + 1);
+      if (first < 128 && second < 128) {
+        counts[first * 128 + second] += 1;
+      }
+    }
+  }
+  let best = -1;
+  let bestCount = Infinity;
+  const limit = Math.min(needle.length, 128);
+  for (let at = 0; at + 1 < limit; at += 1) {
+    const first = needle.charCodeAt(at);
+    const second = needle.charCodeAt(at + 1);
+    const score = first < 128 && second < 128 ? counts[first * 128 + second] : 0;
+    if (score < bestCount) {
+      best = at;
+      bestCount = score;
+      if (score === 0) {
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Every occurrence of `needle` in `hay`, overlapping ones included, in order: `visit(start)`
+ * per occurrence, stopping when it returns false. See {@link anchorPosition} for why the
+ * search is anchored when the haystack is large.
+ */
+function scanOccurrences(hay: string, needle: string, visit: (start: number) => boolean | void): void {
+  const anchorAt = anchorPosition(hay, needle);
+  if (anchorAt === -1) {
+    let from = 0;
+    for (;;) {
+      const at = hay.indexOf(needle, from);
+      if (at === -1 || visit(at) === false) {
+        return;
+      }
+      from = at + 1;
+    }
+  }
+  const anchorText = needle.slice(anchorAt, anchorAt + 2);
+  let from = anchorAt;
+  for (;;) {
+    const at = hay.indexOf(anchorText, from);
+    if (at === -1) {
+      return;
+    }
+    const start = at - anchorAt;
+    if (hay.slice(start, start + needle.length) === needle && visit(start) === false) {
+      return;
+    }
+    from = at + 1;
+  }
 }
 
 type Wanted = | { readonly text: string; readonly replacements: number } | { readonly refusal: string };
 
-function resentPair(hay: string, old: string, replacement: string): readonly string[] | undefined {
-  if (!hay.includes('\n') || !replacement.includes('\n')) return undefined;
-  const kept = new Set<string>();
-  const lines = hay.split(old).join('').split('\n');
-  for (let at = 0; at + 1 < lines.length; at += 1) {
-    kept.add(`${lines[at]}\n${lines[at + 1]}`);
+function removalSpans(hay: string, old: string): readonly (readonly [number, number])[] {
+  const spans: [number, number][] = [];
+  let from = 0;
+  for (;;) {
+    const at = hay.indexOf(old, from);
+    if (at === -1) return spans;
+    spans.push([at, at + old.length]);
+    from = at + old.length;
   }
+}
+
+function pairInText(text: string, needle: string): boolean {
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf(needle, from);
+    if (at === -1) return false;
+    const end = at + needle.length;
+    const beforeOk = at === 0 || text[at - 1] === '\n';
+    const afterOk = end === text.length || text[end] === '\n';
+    if (beforeOk && afterOk) return true;
+    from = at + 1;
+  }
+}
+
+// Whether `needle` occurs in `hay` as whole lines clear of every removal span. An occurrence
+// touching a span is not counted: what the kept text joins across that seam is answered by
+// seamPairs instead, because the lines beside the seam are not the lines beside the
+// occurrence in `hay`.
+function pairOutsideSpans(
+  hay: string,
+  spans: readonly (readonly [number, number])[],
+  needle: string,
+): boolean {
+  let found = false;
+  scanOccurrences(hay, needle, (at) => {
+    const end = at + needle.length;
+    let clear = (at === 0 || hay[at - 1] === '\n') && (end === hay.length || hay[end] === '\n');
+    if (clear) {
+      for (const [start, finish] of spans) {
+        if ((at < finish && end > start) || at === finish || end === start) {
+          clear = false;
+          break;
+        }
+      }
+    }
+    if (clear) {
+      found = true;
+      return false;
+    }
+  });
+  return found;
+}
+
+// The line pairs the kept text gains across the seam at span `index`: the line the removal
+// joins onto the next line, and the line before it. Deleting a span creates no other new
+// adjacency. `undefined` when another removal falls inside the lines the seam touches, where
+// the joined line cannot be read off `hay` alone.
+function seamPairs(
+  hay: string,
+  spans: readonly (readonly [number, number])[],
+  index: number,
+): readonly string[] | undefined {
+  const span = spans[index];
+  if (span === undefined) return undefined;
+  const [start, finish] = span;
+  const mergedStart = start === 0 ? 0 : hay.lastIndexOf('\n', start - 1) + 1;
+  const suffixNewline = hay.indexOf('\n', finish);
+  const suffixEnd = suffixNewline === -1 ? hay.length : suffixNewline;
+  const merged = hay.slice(mergedStart, start) + hay.slice(finish, suffixEnd);
+  const pairs: string[] = [];
+  let windowStart = mergedStart;
+  let windowEnd = suffixEnd;
+  if (mergedStart > 0) {
+    const newlineAt = mergedStart - 1;
+    const prevStart = newlineAt === 0 ? 0 : hay.lastIndexOf('\n', newlineAt - 1) + 1;
+    pairs.push(`${hay.slice(prevStart, newlineAt)}\n${merged}`);
+    windowStart = prevStart;
+  }
+  if (suffixNewline !== -1) {
+    const nextStart = suffixNewline + 1;
+    const nextNewline = hay.indexOf('\n', nextStart);
+    const nextEnd = nextNewline === -1 ? hay.length : nextNewline;
+    pairs.push(`${merged}\n${hay.slice(nextStart, nextEnd)}`);
+    windowEnd = nextEnd;
+  }
+  for (let other = 0; other < spans.length; other += 1) {
+    if (other === index) continue;
+    const candidate = spans[other];
+    if (candidate !== undefined && candidate[0] < windowEnd && candidate[1] > windowStart) return undefined;
+  }
+  return pairs;
+}
+
+function keptTextOf(hay: string, spans: readonly (readonly [number, number])[]): string {
+  let out = '';
+  let at = 0;
+  for (const [start, finish] of spans) {
+    out += hay.slice(at, start);
+    at = finish;
+  }
+  return out + hay.slice(at);
+}
+
+function resentPair(
+  hay: string,
+  old: string,
+  replacement: string,
+  knownSpans?: readonly (readonly [number, number])[],
+): readonly string[] | undefined {
+  if (old === '' || !hay.includes('\n') || !replacement.includes('\n')) return undefined;
+  // The kept text is never built whole: a pair the kept text holds either already stood in
+  // `hay` clear of the removed spans, or was joined across a removal seam, and both are
+  // searched natively in place. Building every kept line pair instead cost a full document
+  // of strings per multi-line edit.
+  const spans = knownSpans ?? removalSpans(hay, old);
+  const seam: string[] = [];
+  let seamIncomplete = false;
+  for (let at = 0; at < spans.length; at += 1) {
+    const pairs = seamPairs(hay, spans, at);
+    if (pairs === undefined) seamIncomplete = true;
+    else seam.push(...pairs);
+  }
+  let keptText: string | undefined;
   const written = replacement.split('\n');
   for (let at = 0; at + 1 < written.length; at += 1) {
     const first = written[at] ?? '';
     const second = written[at + 1] ?? '';
     if (first.trim() === '' && second.trim() === '') continue;
-    if (kept.has(`${first}\n${second}`)) return [first, second];
+    const needle = `${first}\n${second}`;
+    if (seam.includes(needle) || pairOutsideSpans(hay, spans, needle)) return [first, second];
+    if (seamIncomplete) {
+      // A seam another removal crowded could have joined a pair this search cannot see, so
+      // this pair is answered from the kept text itself, built once for the whole check.
+      keptText ??= keptTextOf(hay, spans);
+      if (pairInText(keptText, needle)) return [first, second];
+    }
   }
   return undefined;
 }
@@ -366,7 +592,8 @@ function wantedText(hay: string, old: string, replacement: string, all: boolean)
   if (old === '') {
     return { refusal: '"old_string" is empty: an edit needs the text it should replace' };
   }
-  const occurrences = matchCount(hay, old);
+  const scanned = matchScan(hay, old);
+  const occurrences = scanned.count;
   if (occurrences === 0) {
     return {
       refusal: `"old_string" does not appear in the document as the room holds it (${hay.length} characters)`, };
@@ -376,7 +603,12 @@ function wantedText(hay: string, old: string, replacement: string, all: boolean)
       refusal: `"old_string" appears ${occurrences} times: give a longer, unique "old_string", or set "replace_all": true to replace all ${occurrences}`,
     };
   }
-  const resent = resentPair(hay, old, replacement);
+  const resent = resentPair(
+    hay,
+    old,
+    replacement,
+    occurrences === 1 ? [[scanned.first, scanned.first + old.length]] : undefined,
+  );
   if (resent !== undefined) {
     return {
       refusal: `"new_string" writes ${shownLine(resent[0])} and ${shownLine(resent[1])} again, which the document already holds: the edit would leave that text in the room twice. Use "write_file" to replace a path's whole text, or give a "new_string" that does not write two lines the document keeps`,
@@ -387,7 +619,7 @@ function wantedText(hay: string, old: string, replacement: string, all: boolean)
     const text = parts.join(replacement);
     return { text, replacements: text === hay ? 0 : parts.length - 1 };
   }
-  const at = hay.indexOf(old);
+  const at = scanned.first;
   const text = hay.slice(0, at) + replacement + hay.slice(at + old.length);
   return { text, replacements: text === hay ? 0 : 1 };
 }
