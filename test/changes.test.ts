@@ -152,3 +152,39 @@ function assertReconstruction(before: string, after: string): void {
       : spliced;
   assert.deepEqual(normalized, afterLines, `the hunk does not splice to the after text: ${described}`);
 }
+test('a change at either end of a long document renders only its neighbourhood', () => {
+  const lines = Array.from({ length: 20_000 }, (_, at) => `line ${at} text`);
+  const before = `${lines.join('\n')}\n`;
+
+  assert.deepEqual(renderHunk(before, before.replace('line 19999 text', 'changed last')), {
+    lines: [
+      '  19997 line 19996 text',
+      '  19998 line 19997 text',
+      '  19999 line 19998 text',
+      '- 20000 line 19999 text',
+      '+ 20000 changed last',
+    ],
+    truncated: false,
+  });
+  assert.deepEqual(renderHunk(before, before.replace('line 0 text', 'changed first')), {
+    lines: [
+      '-    1 line 0 text',
+      '+    1 changed first',
+      '     2 line 1 text',
+      '     3 line 2 text',
+      '     4 line 3 text',
+    ],
+    truncated: false,
+  });
+});
+
+test('an astral change straddling the diff chunk boundary still widens to whole characters', () => {
+  const head = 'x'.repeat(65_535);
+  const hunk = renderHunk(`${head}😀tail\n`, `${head}😁tail\n`);
+  assert.equal(hunk.refusal, undefined);
+  assert.equal(hunk.truncated, true, 'the single long line is cut at the hunk line bound');
+  assert.deepEqual(hunk.lines, [
+    `-    1 ${'x'.repeat(200)}…`,
+    `+    1 ${'x'.repeat(200)}…`,
+  ]);
+});

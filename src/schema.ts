@@ -26,10 +26,20 @@ export class SchemaError extends Error {
   }
 }
 
+const TYPE_LISTS: Readonly<Record<JsonSchemaType, readonly JsonSchemaType[]>> = {
+  object: ['object'],
+  array: ['array'],
+  string: ['string'],
+  number: ['number'],
+  integer: ['integer'],
+  boolean: ['boolean'],
+  null: ['null'],
+};
+
 function typesOf(schema: JsonSchema): readonly JsonSchemaType[] {
   const type = schema.type;
   if (type === undefined) return [];
-  return typeof type === 'string' ? [type] : type;
+  return typeof type === 'string' ? (TYPE_LISTS[type] ?? [type]) : type;
 }
 
 function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema {
@@ -171,8 +181,31 @@ function validateInto(value: unknown, schema: JsonSchema, at: string, problems: 
     }
   }
   if (Array.isArray(value) && types.includes('array') && schema.items !== undefined) {
-    value.forEach((item, index) => {
-      validateInto(item, schema.items as JsonSchema, join(at, String(index)), problems);
-    });
+    const items = schema.items;
+    // The common shape, an array of plain strings, is checked inline: the generic walk
+    // builds a type list, a path string and a recursion per item, which is the whole cost
+    // of validating a `paths` argument at the grant bound. The answers are the generic
+    // walk's, problem for problem, because a string schema with no other keyword admits
+    // exactly the strings.
+    if (
+      isRecord(items) &&
+      items['type'] === 'string' &&
+      items['enum'] === undefined &&
+      items['properties'] === undefined &&
+      items['required'] === undefined &&
+      items['additionalProperties'] === undefined &&
+      items['items'] === undefined
+    ) {
+      for (let index = 0; index < value.length; index += 1) {
+        const item: unknown = value[index];
+        if (typeof item !== 'string') {
+          problems.push(`${join(at, String(index))}: expected string, got ${describe(item)}`);
+        }
+      }
+    } else {
+      value.forEach((item, index) => {
+        validateInto(item, items, join(at, String(index)), problems);
+      });
+    }
   }
 }

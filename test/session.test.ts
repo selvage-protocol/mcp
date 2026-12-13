@@ -56,6 +56,7 @@ test('hosting hands the folder to the engine, reports the room and answers with 
     assert.equal(factory.hosted[0]?.baseUrl, 'ws://room.example');
     assert.equal(session.status().live, true);
     engine.listing = hosted.paths;
+    engine.emit({ type: 'grantChanged', paths: hosted.paths });
     assert.deepEqual(session.grantedPaths(), ['.gitignore', 'a.txt', 'src/kept.txt']);
   } finally {
     await remove(root);
@@ -400,6 +401,7 @@ for (const input of ['to-high', 'to-low', 'from-high', 'from-low', 'split-pair']
       assert.deepEqual(engine.calls.slice(calls), ['open a.txt', 'close a.txt']);
       assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), original);
       engine.remote('a.txt', 'recovered😁\n');
+      engine.emit({ type: 'documentsChanged', documents: ['a.txt'] });
       const report = await session.waitForChange({ timeoutMs: 100 });
       assert.deepEqual(report.changes[0]?.hunk, ['-    1 before😀', '+    1 recovered😁']);
       const repaired = await session.write('a.txt', 'valid😀\n');

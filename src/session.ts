@@ -2,12 +2,12 @@ import { resolve } from 'node:path';
 
 import { PeerEngine } from '../vendor/bridge/index.ts';
 import {
-  MAX_GRANT_FILE_BYTES, applyChange, diff, isGrantedPath, toCrdt, } from '../vendor/bridge/index.ts';
+  MAX_GRANT_FILE_BYTES, applyChange, isGrantedPath, toCrdt, } from '../vendor/bridge/index.ts';
 import type { Engine, TextChange } from '../vendor/bridge/index.ts';
 import { hasLoneSurrogate } from '../vendor/bridge/editing.ts';
 import { sessionBase } from '../vendor/engine/index.ts';
 import type { EngineEvent, PeerInfo, Role, SessionInfo } from '../vendor/engine/index.ts';
-import { positionIndex, renderHunk } from './changes.ts';
+import { fastDiff, positionIndex, renderHunk } from './changes.ts';
 import type { Position } from './changes.ts';
 import { enumerateGrant, readGrantedFile, writeGrantedFile } from './grant.ts';
 import type { GrantCut } from './grant.ts';
@@ -189,6 +189,22 @@ export class Session {
   private readonly notifyLastAt = new Map<string, number>();
   private notifyWindow: number[] = [];
   private readonly notifyTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  // The granted listing as last read from the engine, in the three shapes its readers need.
+  private listingCache:
+    | { readonly paths: readonly string[]; readonly set: ReadonlySet<string>; readonly sorted: readonly string[] }
+    | undefined;
+  // The default watch set, cached against watchGeneration (see takeChanges).
+  private watchCache:
+    | { readonly generation: number; readonly paths: readonly string[]; readonly set: ReadonlySet<string> }
+    | undefined;
+  private watchGeneration = 0;
+  private readonly dirtyPaths = new Set<string>();
+  private readonly sweptPaths = new Set<string>();
+  private sweptGeneration = -1;
+  // Paths whose watermark this seat set itself: examined on every check until an
+  // event-driven examination aligns them (the facade cache is not updated by own inserts,
+  // so a remote revert to the cached text emits no documentChanged).
+  private readonly unverifiedPaths = new Set<string>();
   private engine: SessionEngine | undefined;
   private mode: Mode | undefined;
   private root: string | undefined;
@@ -262,14 +278,15 @@ export class Session {
         await this.end();
         throw new SessionRefused('no-invite', 'the room came up without an invite to hand on');
       }
+      const info = engine.session();
       return {
-        roomId: engine.session().roomId,
-        role: engine.session().role,
+        roomId: info.roomId,
+        role: info.role,
         inviteUrl: invite,
         pageUrl: pageLink(invite),
         paths: walked.paths,
         cut: walked.cut,
-        participants: this.participants(),
+        participants: this.participantsWith(engine, info),
       };
     } catch (error: unknown) {
       if (error instanceof SessionRefused && error.code === 'no-invite') {
@@ -318,7 +335,7 @@ export class Session {
     const info = engine.session();
     return {
       mode: this.mode as Mode, live: this.live, roomId: info.roomId, role: info.role,
-      participants: this.participants(), paths: this.grantedPaths(), cut: this.cut, documents: info.documents,
+      participants: this.participantsWith(engine, info), paths: this.grantedPaths(), cut: this.cut, documents: info.documents,
       problems: [...this.problems], };
   }
 
@@ -358,48 +375,79 @@ export class Session {
     }
   }
 
+  private listingView(): {
+    readonly paths: readonly string[];
+    readonly set: ReadonlySet<string>;
+    readonly sorted: readonly string[];
+  } {
+    if (this.listingCache === undefined) {
+      const paths = this.requireLive('reading the grant').grantedPaths();
+      this.listingCache = { paths, set: new Set(paths), sorted: [...paths].sort() };
+    }
+    return this.listingCache;
+  }
+
   grantedPaths(): readonly string[] {
-    return [...this.requireLive('reading the grant').grantedPaths()];
+    return [...this.listingView().paths];
+  }
+
+  /**
+   * The granted listing sorted, for a caller that answers from it in order. The array is
+   * shared with the cache: read and slice it, never mutate it.
+   */
+  sortedGrantedPaths(): readonly string[] {
+    return this.listingView().sorted;
   }
 
   participants(): readonly Participant[] {
     const engine = this.requireLive('listing the room');
-    const aware = new Set<string>();
-    const where = new Map<string, string>();
-    const cursors = new Map<string, CursorPosition>();
+    return this.participantsWith(engine, engine.session());
+  }
 
+  /** {@link participants} against a session snapshot the caller already took in the same breath. */
+  private participantsWith(engine: SessionEngine, info: SessionInfo): readonly Participant[] {
+    const found = new Map<string, { path?: string; cursor?: CursorPosition }>();
     const indexByPath = new Map<string, (offset: number) => Position>();
+    let sharedPath: string | undefined;
+    let sharedIndex: ((offset: number) => Position) | undefined;
     for (const presence of engine.presence()) {
       const peer: PeerInfo | undefined = presence.peer;
       const state = presence.state;
       if (peer === undefined || state === undefined) continue;
-      aware.add(peer.peer_id);
-      if (state.path === undefined) continue;
-      where.set(peer.peer_id, state.path);
-      if (state.selection === undefined) continue;
-      const resolved = engine.resolveSelection(state.path, state.selection);
-      if (resolved === undefined) continue;
-      let index = indexByPath.get(state.path);
-      if (index === undefined) {
-        index = positionIndex(engine.text(state.path));
-        indexByPath.set(state.path, index);
+      const path = state.path;
+      let cursor: CursorPosition | undefined;
+      if (path !== undefined && state.selection !== undefined) {
+        const resolved = engine.resolveSelection(path, state.selection);
+        if (resolved !== undefined) {
+          let index: ((offset: number) => Position) | undefined =
+            path === sharedPath ? sharedIndex : indexByPath.get(path);
+          if (index === undefined) {
+            index = positionIndex(engine.text(path));
+            indexByPath.set(path, index);
+          }
+          sharedPath = path;
+          sharedIndex = index;
+          cursor = { path, anchor: index(resolved.anchor), head: index(resolved.head) };
+        }
       }
-      cursors.set(peer.peer_id, {
-        path: state.path, anchor: index(resolved.anchor), head: index(resolved.head), });
+      found.set(peer.peer_id, {
+        ...(path === undefined ? {} : { path }),
+        ...(cursor === undefined ? {} : { cursor }),
+      });
     }
-    const info = engine.session();
     const rows: Participant[] = [];
     const seen = new Set<string>();
-    for (const peer of [info.peer, ...info.peers]) {
-      if (seen.has(peer.peer_id)) continue;
+    const addRow = (peer: PeerInfo): void => {
+      if (seen.has(peer.peer_id)) return;
       seen.add(peer.peer_id);
-      const path = where.get(peer.peer_id);
-      const cursor = cursors.get(peer.peer_id);
+      const entry = found.get(peer.peer_id);
       rows.push({
-        peerId: peer.peer_id, displayName: peer.display_name, role: peer.role, aware: aware.has(peer.peer_id),
-        self: peer.peer_id === info.peer.peer_id, ...(path === undefined ? {} : { path }),
-        ...(cursor === undefined ? {} : { cursor }), });
-    }
+        peerId: peer.peer_id, displayName: peer.display_name, role: peer.role, aware: entry !== undefined,
+        self: peer.peer_id === info.peer.peer_id, ...(entry?.path === undefined ? {} : { path: entry.path }),
+        ...(entry?.cursor === undefined ? {} : { cursor: entry.cursor }), });
+    };
+    addRow(info.peer);
+    for (const peer of info.peers) addRow(peer);
     return rows;
   }
 
@@ -408,7 +456,7 @@ export class Session {
     const includeRoster = options.paths === undefined;
     const ready = this.takeChanges(watch, includeRoster);
     if (ready !== undefined) return ready;
-    const watched = [...new Set(watch ?? this.defaultWatch())];
+    const watched = watch === undefined ? this.defaultWatch() : [...new Set(watch)];
     return await new Promise<WaitReport>((settle, reject) => {
       let finished = false;
       let settling: NodeJS.Timeout | undefined;
@@ -425,9 +473,9 @@ export class Session {
           settle(report);
         }
       };
-      const check = (fallback?: () => WaitReport): void => {
+      const check = (fallback?: () => WaitReport, examineAll = false): void => {
         try {
-          const report = this.takeChanges(watch, includeRoster) ?? fallback?.();
+          const report = this.takeChanges(watch, includeRoster, examineAll) ?? fallback?.();
           if (report !== undefined) finish(report);
         } catch (error) {
           finish(undefined, error);
@@ -443,7 +491,7 @@ export class Session {
       };
       const deadline = setTimeout(() => {
 
-        check(() => this.report(watch ?? this.defaultWatch(), { timedOut: true, timeoutMs: options.timeoutMs }, this.engine?.session()));
+        check(() => this.report(watch ?? this.defaultWatch(), { timedOut: true, timeoutMs: options.timeoutMs }, this.engine?.session()), true);
       }, options.timeoutMs);
       const end = (): void => {
         finish(this.endedReport(watched));
@@ -527,13 +575,23 @@ export class Session {
       }
       const replica = engine.text(path);
       wanted = next(replica);
-      if (hasLoneSurrogate(replica) || hasLoneSurrogate(wanted)) {
-        throw new SessionRefused('bad-change', 'cannot diff text containing an unpaired UTF-16 surrogate');
+      // The diff refuses malformed text itself, so no separate surrogate pass over both
+      // texts precedes it: the refusal below is the same answer that pass gave, once.
+      let delta: TextChange;
+      try {
+        delta = fastDiff(replica, wanted);
+      } catch (error: unknown) {
+        if (
+          error instanceof RangeError &&
+          error.message === 'cannot diff text containing an unpaired UTF-16 surrogate'
+        ) {
+          throw new SessionRefused('bad-change', 'cannot diff text containing an unpaired UTF-16 surrogate');
+        }
+        throw error;
       }
       if (overBound(wanted)) {
         throw new SessionRefused('too-large', `${path} would be over the ${MAX_GRANT_FILE_BYTES} bytes a session carries`);
       }
-      const delta = diff(replica, wanted);
       if (delta.end > delta.start) engine.delete(path, delta.start, delta.end - delta.start);
       if (delta.text !== '') engine.insert(path, delta.start, delta.text);
       if (delta.start !== delta.end || delta.text !== '') {
@@ -545,7 +603,11 @@ export class Session {
     }
     const stale = generation !== this.sessionGeneration || this.engine !== engine;
     if (caret !== undefined && !stale) this.showCursor(path, caret, engine, generation);
-    if (!stale) this.baseline.set(path, wanted);
+    if (!stale) {
+      this.baseline.set(path, wanted);
+      this.unverifiedPaths.add(path);
+      this.watchGeneration += 1;
+    }
     return { path, length: wanted.length, disk: await this.keepWorkingCopy(path, wanted, engine, generation) };
   }
 
@@ -616,6 +678,12 @@ export class Session {
     this.notifyLastAt.clear();
     this.clearNotifyTimers();
     this.notifyWindow = [];
+    this.listingCache = undefined;
+    this.watchCache = undefined;
+    this.dirtyPaths.clear();
+    this.sweptPaths.clear();
+    this.sweptGeneration = -1;
+    this.unverifiedPaths.clear();
   }
 
   private showCursor(path: string, at: number, engine: SessionEngine, generation: number): void {
@@ -684,9 +752,17 @@ export class Session {
         break;
       }
       case 'documentsChanged': this.live = true;
+        this.watchGeneration += 1;
+        this.listingCache = undefined;
+        // A document entering or leaving the open set can appear or disappear without a
+        // per-document event, so everything accounted for is marked for the next check.
+        for (const path of this.baseline.keys()) this.dirtyPaths.add(path);
+        for (const path of event.documents) this.dirtyPaths.add(path);
         void this.seedRoom(event.documents);
         break;
       case 'grantChanged': this.live = true;
+        this.listingCache = undefined;
+        this.watchGeneration += 1;
         this.pendingListing = true;
         this.listingSet = new Set(this.engine?.grantedPaths() ?? []);
         this.wakeWaiters();
@@ -761,7 +837,7 @@ export class Session {
 
   private async seedRoom(documents: readonly string[]): Promise<void> {
 
-    const granted = new Set(this.grantedPaths());
+    const granted = this.listingView().set;
     const generation = this.sessionGeneration;
     for (const path of documents) {
       if (generation !== this.sessionGeneration) return;
@@ -814,7 +890,11 @@ export class Session {
     engine.insert(path, 0, toCrdt(read.text));
 
     const seeded = engine.text(path);
-    if (generation === this.sessionGeneration && this.engine === engine) this.baseline.set(path, seeded);
+    if (generation === this.sessionGeneration && this.engine === engine) {
+      this.baseline.set(path, seeded);
+      this.unverifiedPaths.add(path);
+      this.watchGeneration += 1;
+    }
   }
 
   private async awaitDocument(path: string): Promise<void> {
@@ -882,7 +962,7 @@ export class Session {
 
   private assertShared(path: string): void {
     this.assertGrantPath(path);
-    if (!this.grantedPaths().includes(path)) {
+    if (!this.listingView().set.has(path)) {
       throw new SessionRefused('not-granted',
         `${path} is not in the room's listing, so there is no shared text for it here`);
     }
@@ -926,6 +1006,10 @@ export class Session {
   }
 
   private recordDocument(path: string): void {
+    this.dirtyPaths.add(path);
+    if (this.watchCache !== undefined && !this.watchCache.set.has(path)) {
+      this.watchGeneration += 1;
+    }
     const engine = this.engine;
     if (this.notifyEnabled && this.notify !== undefined && engine !== undefined && engine.has(path)) {
       const current = engine.text(path);
@@ -942,18 +1026,27 @@ export class Session {
           }
         }
       } else {
-        const hunk = renderHunk(before, current);
-        if (hunk.refusal !== undefined) {
-          this.note(path, 'bad-change', hunk.refusal);
+        if (this.notifyThrottled(path, Date.now())) {
+          // No hunk is built for a throttled announcement: the retry re-records the document
+          // when the gate opens and renders then, from the watermark this attempt leaves
+          // untouched. A malformed text keeps its note and schedules no retry.
+          if (hasLoneSurrogate(before) || hasLoneSurrogate(current)) {
+            this.note(path, 'bad-change', 'cannot report text containing an unpaired UTF-16 surrogate');
+          } else {
+            this.scheduleNotifyRetry(path);
+          }
         } else {
-          if (hunk.lines.length > 0) {
+          const hunk = renderHunk(before, current);
+          if (hunk.refusal !== undefined) {
+            this.note(path, 'bad-change', hunk.refusal);
+          } else if (hunk.lines.length > 0) {
             if (this.emitDocument(path, current.length, hunk.lines, hunk.truncated, false)) {
               this.notifyBaseline.set(path, current);
             }
           } else {
             this.notifyBaseline.set(path, current);
           }
-      }
+        }
       }
     } else if (engine !== undefined && !engine.has(path)) {
       // The document is gone: its next arrival is an arrival again, not a change
@@ -994,18 +1087,23 @@ export class Session {
     this.notifyTimers.clear();
   }
 
-  private admitNotify(path: string | undefined): boolean {
-    const now = Date.now();
+  private notifyThrottled(path: string | undefined, now: number): boolean {
     if (path !== undefined) {
       const last = this.notifyLastAt.get(path);
-      if (last !== undefined && now - last < NOTIFY_PER_PATH_MS) return false;
+      if (last !== undefined && now - last < NOTIFY_PER_PATH_MS) return true;
     }
     this.notifyWindow = this.notifyWindow.filter((at) => now - at < NOTIFY_WINDOW_MS);
-    if (this.notifyWindow.length >= NOTIFY_MAX_PER_WINDOW) return false;
+    return this.notifyWindow.length >= NOTIFY_MAX_PER_WINDOW;
+  }
+
+  private admitNotify(path: string | undefined): boolean {
+    const now = Date.now();
+    if (this.notifyThrottled(path, now)) return false;
     if (path !== undefined) this.notifyLastAt.set(path, now);
     this.notifyWindow.push(now);
     return true;
   }
+
 
   private recordPeers(peers: readonly PeerInfo[]): void {
     const now = new Map(peers.map((peer) => [peer.peer_id, peer.display_name]));
@@ -1022,9 +1120,14 @@ export class Session {
     this.wakeWaiters();
   }
 
-  private takeChanges(watch: readonly string[] | undefined, includeRoster: boolean): WaitReport | undefined {
+  private takeChanges(watch: readonly string[] | undefined, includeRoster: boolean,
+    examineAll = false): WaitReport | undefined {
     const engine = this.requireLive('waiting for a change');
-    const watched = [...new Set(watch ?? this.defaultWatch())];
+    const watched = watch === undefined ? this.defaultWatch() : [...new Set(watch)];
+    if (this.sweptGeneration !== this.watchGeneration) {
+      this.sweptPaths.clear();
+      this.sweptGeneration = this.watchGeneration;
+    }
     const changes: PathChange[] = [];
     const committed: { readonly path: string; readonly after: string | undefined }[] = [];
     // Reserve for the report's own lines (summary, omission and roster lines), which
@@ -1032,12 +1135,33 @@ export class Session {
     let bytes = 512;
     let omitted = 0;
     for (const path of watched) {
-      const found = this.changeFor(path, engine);
-      if (found === undefined) continue;
+      const dirty = this.dirtyPaths.has(path);
+      if (!examineAll && !dirty) {
+        if (this.sweptPaths.has(path) && !this.unverifiedPaths.has(path)) continue;
+        if (this.baseline.has(path) && !this.unverifiedPaths.has(path)) continue;
+        if (!this.unverifiedPaths.has(path)) {
+          this.sweptPaths.add(path);
+          if (!engine.has(path)) continue;
+        }
+      }
+      let found: { readonly change: PathChange; readonly after: string | undefined } | undefined;
+      try {
+        found = this.changeFor(path, engine);
+      } catch (error) {
+        this.sweptPaths.delete(path);
+        throw error;
+      }
+      if (found === undefined) {
+        this.dirtyPaths.delete(path);
+        if (dirty) this.unverifiedPaths.delete(path);
+        continue;
+      }
+      if (dirty) this.unverifiedPaths.delete(path);
       const change = found.change;
       const size = sizeOfChange(change);
       if (changes.length > 0 && bytes + size > MAX_REPORT_BYTES) {
         omitted += 1;
+        this.sweptPaths.delete(path);
         continue;
       }
       changes.push(change);
@@ -1066,9 +1190,12 @@ export class Session {
     for (const { path, after } of committed) {
       if (after === undefined) {
         this.baseline.delete(path);
+        this.unverifiedPaths.delete(path);
       } else {
         this.baseline.set(path, after);
       }
+      this.dirtyPaths.delete(path);
+      if (this.watchCache !== undefined && !this.watchCache.set.has(path)) this.watchGeneration += 1;
     }
     if (peers) this.pendingPeers = false;
     if (listing) this.pendingListing = false;
@@ -1101,8 +1228,11 @@ export class Session {
   }
 
   private defaultWatch(): readonly string[] {
+    if (this.watchCache?.generation === this.watchGeneration) return this.watchCache.paths;
     const engine = this.requireLive('waiting for a change');
-    return [ ...new Set([...engine.grantedPaths(), ...engine.session().documents, ...this.baseline.keys()]), ];
+    const paths = [...new Set([...this.listingView().paths, ...engine.session().documents, ...this.baseline.keys()])];
+    this.watchCache = { generation: this.watchGeneration, paths, set: new Set(paths) };
+    return paths;
   }
 
   private report(watched: readonly string[], fields: Partial<WaitReport>, info?: SessionInfo): WaitReport {
