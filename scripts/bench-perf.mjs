@@ -1,23 +1,3 @@
-/**
- * The hot path this bench measures (nothing in CI runs it, so rerun it by hand after
- * touching `participants()`): `Session.participants()` resolving every aware peer's
- * cursor to a line and column.
- *
- * Each call used to re-read the peer's document through `engine.text(path)` and count lines
- * from the start of the text twice per peer (anchor and head), so one `session_status` or
- * `list_participants` answer cost one full-document scan per cursor. The fix builds one line
- * index per distinct document per call and answers every offset from it by binary search.
- *
- * Scale, chosen from what the protocol allows: 120 aware peers (the engine caps no roster;
- * the seat palette only colours the first thirteen and repeats past them), every selection in
- * one shared 20,000-line document (about 1 MB, the grant's file bound), cursors on the last
- * line. Nothing here touches a socket: a stub engine in the shape `test/helpers/stub-engine.ts`
- * uses hands the real `Session` its roster, presence and text.
- *
- * Run it with `node scripts/bench-perf.mjs`. It checks the answers first and exits non-zero
- * if they are wrong, then times the calls and prints the median.
- */
-
 import assert from 'node:assert/strict';
 import { Session } from '../src/session.ts';
 
@@ -31,7 +11,6 @@ const lines = Array.from({ length: LINES }, (_, at) => `line ${at} some reasonab
 const doc = `${lines.join('\n')}\n`;
 const lastStart = doc.lastIndexOf('\n', doc.length - 2) + 1;
 
-/** The stub engine: only the members `Session.join` and `Session.participants` call. */
 class StubEngine {
   constructor() {
     this.self = { peer_id: 'self', display_name: 'bench', role: 'guest' };
@@ -126,7 +105,6 @@ const session = new Session({
 
 await session.join({ invite: 'ws://stub.invalid/session#bench', displayName: 'bench' });
 
-// The answers first: the roster, who is aware, and the line and column each cursor resolves to.
 const rows = session.participants();
 assert.equal(rows.length, PEERS + 1, 'one row per peer plus this seat');
 assert.equal(rows[0].self, true, 'the first row is this connection');
@@ -146,7 +124,6 @@ for (const at of [0, 1, PEERS - 1]) {
 }
 assert.ok(rows.every((row) => row.peerId === 'self' || row.aware), 'every remote peer is aware');
 
-// The timing: median over single calls, so a slow first call cannot hide in an average.
 for (let at = 0; at < WARMUP; at += 1) {
   session.participants();
 }

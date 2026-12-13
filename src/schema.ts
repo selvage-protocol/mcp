@@ -1,20 +1,3 @@
-/**
- * The JSON Schema subset a tool's `inputSchema` is written in, and the validation of one
- * `tools/call` argument set against it.
- *
- * `2025-11-25/server/tools.mdx` requires the root to be a valid JSON Schema object of
- * `type: "object"` and says nothing about which keywords a server must honor; the v1 client does
- * not validate `arguments` at all, so this is the only check a call gets. That makes an
- * unvalidated keyword worse than an unsupported one: a tool whose schema says `oneOf` and whose
- * arguments pass every call would be reporting a guarantee nothing checked.
- *
- * So the keywords are exactly the list below, and a schema that uses any other one is refused
- * when it is registered and again when the tool is called, loudly, rather than silently skipped.
- * The list is what this repository's tools need; a tool that needs more of 2020-12 extends this
- * file, and the refusal is what says so.
- */
-
-/** A JSON Schema, as far as this server understands one. */
 export interface JsonSchema {
   readonly $schema?: string;
   readonly title?: string;
@@ -58,7 +41,6 @@ const KEYWORDS = [
   'enum',
 ] as const;
 
-/** A schema this server will not register or validate against, naming what is wrong with it. */
 export class SchemaError extends Error {
   constructor(message: string) {
     super(message);
@@ -74,7 +56,6 @@ function isType(value: unknown): value is JsonSchemaType {
   return typeof value === 'string' && (TYPES as readonly string[]).includes(value);
 }
 
-/** The types a schema admits, as a list, with a bare `type` read as a list of one. */
 function typesOf(schema: JsonSchema): readonly JsonSchemaType[] {
   const type = schema.type;
   if (type === undefined) {
@@ -83,15 +64,6 @@ function typesOf(schema: JsonSchema): readonly JsonSchemaType[] {
   return typeof type === 'string' ? [type] : type;
 }
 
-/**
- * Checks a schema before it is registered, and throws `SchemaError` naming the keyword, the
- * position and the reason.
- *
- * A subschema is held to the same list as the root, and `properties`, `required` and
- * `additionalProperties` are only meaningful where `type` names an object, `items` only where it
- * names an array — a schema that says otherwise would describe a value this validator never
- * looks into, which is the failure this whole file exists to prevent.
- */
 function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema {
   const where = at === '' ? 'the schema' : at;
   if (!isRecord(schema)) {
@@ -155,10 +127,6 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
   }
 }
 
-/**
- * Checks a tool's advertised `inputSchema`: the keywords above, and the root an object, which
- * the specification requires of every tool — "Tool arguments are always JSON objects".
- */
 export function checkInputSchema(schema: unknown): asserts schema is JsonSchema {
   checkSchema(schema, '');
   if (!typesOf(schema).includes('object')) {
@@ -166,7 +134,6 @@ export function checkInputSchema(schema: unknown): asserts schema is JsonSchema 
   }
 }
 
-/** What one value is, for an error message. */
 function describe(value: unknown): string {
   if (value === null) {
     return 'null';
@@ -208,7 +175,6 @@ function matchesType(value: unknown, type: JsonSchemaType): boolean {
   }
 }
 
-/** Structural equality, which is what `enum` compares by. */
 function sameValue(left: unknown, right: unknown): boolean {
   if (left === right) {
     return true;
@@ -230,18 +196,12 @@ function join(at: string, name: string): string {
   return at === '' ? name : `${at}.${name}`;
 }
 
-/** Every way `value` fails `schema`, in the order the schema names them. Empty means it passes. */
 export function validate(value: unknown, schema: JsonSchema, at = ''): string[] {
   const problems: string[] = [];
   validateInto(value, schema, at, problems);
   return problems;
 }
 
-/**
- * The same check as `validate`, appending to one list instead of allocating a list per level.
- * A nested object or array has no problems of its own to return, so a tool call that fits its
- * schema pays for the one array its caller keeps rather than one per property.
- */
 function validateInto(
   value: unknown,
   schema: JsonSchema,
@@ -268,9 +228,6 @@ function validateInto(
         problems.push(`${join(at, name)}: required property is missing`);
       }
     }
-    // A name that is not an own property of `properties` is not declared, even when it is one
-    // `Object.prototype` answers to: `constructor`, `toString` and `__proto__` are ordinary
-    // argument names, and reading them off the prototype would take each as its declared name.
     for (const [name, item] of Object.entries(value)) {
       const sub = Object.hasOwn(properties, name) ? properties[name] : undefined;
       if (sub !== undefined) {

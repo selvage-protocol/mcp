@@ -1,11 +1,3 @@
-/**
- * The notification side: what a session tells its client without being asked, that it does so
- * only when a caller opted in, and that the transport's framing is one bounded message.
- *
- * The rate bound is checked against real time rather than a fake clock, because it is a bound on
- * a burst: several changes in one turn must come out as one message, not several.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -23,7 +15,6 @@ function stub(text = 'one\ntwo\nthree\n'): StubEngine {
   });
 }
 
-/** A guest session that announces room activity, with everything it announces collected. */
 async function announcing(engine: StubEngine, activities: Activity[]): Promise<Session> {
   const session = new Session({
     engines: new StubFactory(engine),
@@ -112,7 +103,6 @@ test('a room change is announced as a bounded delta, and announcing it does not 
   assert.equal(announced.appeared, false);
   assert.deepEqual(announced.hunk, ['     1 ONE', '-    2 two', '+    2 TWO', '     3 three']);
 
-  // The notification is a second channel, not the wait: the wait still owes the same change.
   const report = await session.waitForChange({ timeoutMs: 30 });
   assert.equal(report.changes.length, 1);
   assert.deepEqual(report.changes[0]?.hunk, announced.hunk);
@@ -202,4 +192,3 @@ test('malformed notifications keep both baselines and the rate window for valid 
   const report = await session.waitForChange({ timeoutMs: 100 });
   assert.deepEqual(report.changes[0]?.hunk, ['-    1 before😀', '+    1 recovered😀']);
 });
-

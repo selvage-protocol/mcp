@@ -1,16 +1,3 @@
-/**
- * The end-to-end proof: two Model Context Protocol servers, each a real process over its own
- * stdio, editing one room through a real `selvaged`.
- *
- * Nothing here is stubbed. The host shares a folder it holds under `.tmp/`, the guest joins the
- * invite link the host handed back — fragment and all — and the two converge in both
- * directions: the guest's edit reaches the host's room and the host's own working copy, and the
- * host's write reaches a file the guest reads. Every assertion is on converged content, never on
- * the absence of an error, and a step that stalls says which one it was.
- *
- * The server binary is required, not optional: a proof that skips itself is not a proof.
- */
-
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -33,8 +20,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
   await put(hostFolder, 'a.txt', before);
   await put(hostFolder, 'b.txt', 'the host holds this\n');
 
-  // The host process names no server address of its own: it reads `SELVAGE_SERVER_URL`, which is
-  // the configuration a client writes down.
   const host = await Tool.start(t, 'host', {
     cwd: hostFolder,
     env: { ...process.env, SELVAGE_SERVER_URL: selvaged.wsBase, SELVAGE_DISPLAY_NAME: 'ada' },
@@ -53,7 +38,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
   assert.match(joined, /^joined room \S+ as guest,/, `the guest is not a guest: ${joined}`);
   assert.ok(joined.includes(room), `the guest joined another room: ${joined}`);
 
-  // Presence converges before anything is edited: the host sees both seats.
   await until(
     'the host to see the guest',
     () => host.raw('session_status'),
@@ -61,7 +45,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
     STEP_MS,
   );
 
-  // Guest -> host: an edit of a shared file reaches the host's room and its working copy.
   await guest.call('edit_file', { path: 'a.txt', old_string: 'ada', new_string: 'grace' });
   const after = 'grace types here\n';
   const seen = await until(
@@ -71,9 +54,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
     STEP_MS,
   );
   assert.equal(seen, after);
-  // The folder's own copy is a second, later thing: the room's event starts the write-back and
-  // nothing waits for it, so this waits for the folder rather than reading it once — and the
-  // wait still fails if the folder never follows, naming what was on disk when it gave up.
   const onDisk = await until(
     "the host's own folder to follow the room",
     () => readFile(join(hostFolder, 'a.txt'), 'utf8'),
@@ -82,7 +62,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
   );
   assert.equal(onDisk, after);
 
-  // Host -> guest: a write reaches a file the guest has no copy of.
   const published = 'the host published this\n';
   await host.call('write_file', { path: 'b.txt', content: published });
   const read = await until(
@@ -93,10 +72,6 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
   );
   assert.equal(read, published);
 
-  // The room saying a document is *empty* is an answer of its own, and it reaches the host's
-  // folder: `text()` answers `''` for a path this replica holds no document for as well, so the
-  // write-back asks the engine whether it holds one at all before it reads the text. A guard that
-  // refused every empty answer would leave the folder holding what the room no longer does.
   await guest.call('write_file', { path: 'a.txt', content: '' });
   const emptied = await until(
     "the host's folder to follow the room to empty",
@@ -107,25 +82,12 @@ test('two MCP servers converge on one room through a real selvaged', { timeout: 
   assert.equal(emptied, '');
   assert.equal(await host.call('read_file', { path: 'a.txt' }), '', 'the room does not hold it empty');
 
-  // The guest writes nothing of its own, and lists what the host shared.
   assert.deepEqual(await readdir(guestFolder), [], 'the guest wrote to its own disk');
   const listing = await guest.call('list_paths');
   assert.match(listing, /^a\.txt$/m);
   assert.match(listing, /^b\.txt$/m);
 });
 
-/**
- * The other shape that asks for one document twice: a **guest** reading a path the room has not
- * delivered, with the host reading it too. A guest's read is a hold, and a hold on a path nothing
- * has arrived for is what makes the host seed it — so the guest's ask and the host's own ask are
- * the room's two callers of one seed, and either order of them has to leave one copy. The live
- * session this came from had two seats besides the host, so a third seat does the counting here:
- * its read is never the ask that seeds anything, because the document is in the room by then.
- *
- * The last path is asked for by both at once, which is the window a seed is in flight for. Every
- * assertion is the whole text and the number of times it appears: a room holding it twice answers
- * with it twice, and the folder follows the room.
- */
 test('a guest\'s read and the host\'s own read of one path leave it once', { timeout: STEP_MS * 2 }, async (t) => {
   const selvaged = await RealSelvaged.start();
   t.after(async () => {
@@ -168,17 +130,12 @@ test('a guest\'s read and the host\'s own read of one path leave it once', { tim
     STEP_MS,
   );
 
-  // The guest asks first and the host asks after: the room's event seeds for the guest's hold, and
-  // the host's own read is the second ask for the same document.
   await guest.call('read_file', { path: 'one.txt' });
   assert.equal(await host.call('read_file', { path: 'one.txt' }), body, 'the host read something else');
 
-  // The host asks first, and a guest asks after: the host's own read is the seed, and the guest's
-  // hold arrives while the room already has the text.
   assert.equal(await host.call('read_file', { path: 'two.txt' }), body, 'the host read something else');
   assert.equal(await guest.call('read_file', { path: 'two.txt' }), body, 'the guest read something else');
 
-  // Both at once, which is the window the seed's folder read is open for.
   const both = await Promise.all([
     host.call('read_file', { path: 'three.txt' }),
     guest.call('read_file', { path: 'three.txt' }),
@@ -187,7 +144,6 @@ test('a guest\'s read and the host\'s own read of one path leave it once', { tim
     assert.equal(text, body, 'a concurrent read answered with something else');
   }
 
-  // What the room holds, read by a seat that never asked for any of it, and what the folder holds.
   for (const path of paths) {
     const inRoom = await other.call('read_file', { path });
     assert.equal(inRoom, body, `the room holds ${path} as something other than the file text`);
@@ -201,20 +157,6 @@ test('a guest\'s read and the host\'s own read of one path leave it once', { tim
   }
 });
 
-/**
- * The room's **second** joiner, opening a path the host had already seeded before it arrived.
- *
- * `§13.1`'s step 4 leaves a connection whose key no state commits able to publish nothing but its
- * announcement: the hold it takes on the path has not reached the room, and the `SyncStep1` that
- * asks the room for what this replica lacks has not gone out — so nothing has been asked for,
- * however much the room holds. `§7.1` lets a host fold that announcement into the publish window
- * the state answering an earlier one opened, which is one `awareness_renew_ms` — fifteen seconds
- * from `selvaged` — so the second joiner cannot ask for the document until that window closes. A
- * read that gave up at a fixed five seconds refused a hold the room would have answered.
- *
- * Two joiners are needed to see it, and the suite had one: the *first* joiner is answered at once,
- * because the state that answers its announcement is the one that opened the window.
- */
 test('a guest that joins after the host seeded a path is answered from the room', { timeout: STEP_MS * 4 }, async (t) => {
   const selvaged = await RealSelvaged.start();
   t.after(async () => {
@@ -249,11 +191,9 @@ test('a guest that joins after the host seeded a path is answered from the room'
     STEP_MS,
   );
 
-  // The host's own read is the seed, and the guest that was there for it is answered by the room.
   assert.equal(await host.call('read_file', { path: 'one.txt' }), body, 'the host read something else');
   assert.equal(await first.call('read_file', { path: 'one.txt' }), body, 'the first guest read something else');
 
-  // The second joiner arrives inside the window the host's answer to the first one opened.
   const secondJoined = await second.call('session_join', { invite });
   assert.match(secondJoined, /^joined room /, `the second guest did not join: ${secondJoined}`);
   await until(
@@ -266,9 +206,7 @@ test('a guest that joins after the host seeded a path is answered from the room'
   const answer = await second.call('read_file', { path: 'one.txt' }, STEP_MS * 2);
   assert.equal(answer, body, 'the second joiner was not answered from the room');
 
-  // One copy in the room and one in the folder: the wait neither doubled the text nor wrote one.
   const inRoom = await host.call('read_file', { path: 'one.txt' });
   assert.equal(inRoom.split(body).length - 1, 1, `the room holds the text ${inRoom.split(body).length - 1} times`);
   assert.equal(await readFile(join(hostFolder, 'one.txt'), 'utf8'), body, "the host's folder holds something else");
 });
-

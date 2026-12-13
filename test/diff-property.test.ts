@@ -1,20 +1,10 @@
-/**
- * One property over the bridge `diff`: it refuses exactly the ill-formed UTF-16 pairs and
- * reconstructs every well-formed pair without splitting a surrogate pair. This generalizes the
- * fixed malformed cases in `session.test.ts` (d504125) over generated pairs, so a widening or
- * refusal that only shows on a shape nobody listed still fails here. Well-formedness is judged
- * on the finished string, because adjacent tokens can form a valid pair by accident.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { applyChange, diff } from '../vendor/bridge/index.ts';
 
-/** How many pairs one run generates: enough for both sides, small enough for the suite. */
 const CASES = 20_000;
 
-/** A deterministic generator, so a failing pair is one the next run reaches again. */
 function generator(seed: number): () => number {
   let state = seed >>> 0;
   return () => {
@@ -23,7 +13,6 @@ function generator(seed: number): () => number {
   };
 }
 
-/** Whether `at` falls between the two halves of one astral character. */
 function splitsPair(text: string, at: number): boolean {
   if (at <= 0 || at >= text.length) {
     return false;

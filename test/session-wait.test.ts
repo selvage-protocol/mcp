@@ -1,12 +1,3 @@
-/**
- * The wait against a stub engine: what it returns when the room moves, what it returns when the
- * room does not, and — the point of the whole thing — that a change landing between two waits is
- * reported by the next one rather than swallowed.
- *
- * Every wait here has a real deadline and every assertion is on what the wait returned. Nothing
- * sleeps and hopes; a wait that is expected to time out is given a deadline it cannot meet.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -14,15 +5,12 @@ import { Session, SessionRefused } from '../src/session.ts';
 import type { WaitReport } from '../src/session.ts';
 import { StubEngine, StubFactory, peer, INVITE } from './helpers/stub-engine.ts';
 
-
-/** A guest session over one stub engine, which is what most of these tests need. */
 async function joined(engine: StubEngine): Promise<Session> {
   const session = new Session({ engines: new StubFactory(engine) });
   await session.join({ invite: INVITE, displayName: 'agent' });
   return session;
 }
 
-/** The text a stub holds, as a room change the adapter would see. */
 function fromRoom(engine: StubEngine, path: string, text: string): void {
   engine.remote(path, text);
   engine.emit({ type: 'documentChanged', path });
@@ -35,7 +23,6 @@ test('a wait returns on a room change as a hunk, with the length and not the who
     texts: new Map([['a.txt', 'one\ntwo\nthree\n']]),
   });
   const session = await joined(engine);
-  // This seat's own edit is the watermark: the wait is about what the room did after it.
   await session.edit('a.txt', { start: 0, end: 3, text: 'ONE' });
 
   const waiting = session.waitForChange({ timeoutMs: 1_000 });
@@ -83,12 +70,9 @@ test('a change made between two waits is reported by the next one, not lost in t
   const session = await joined(engine);
   await session.edit('a.txt', { start: 0, end: 3, text: 'ONE' });
 
-  // The first wait reports nothing — the local edit is not a room change — and returns.
   const first = await session.waitForChange({ timeoutMs: 30 });
   assert.equal(first.timedOut, true);
 
-  // The change lands while the agent is thinking: after the wait returned and before the next
-  // call. The watermark is what keeps it, so the next wait has a hunk to give.
   fromRoom(engine, 'a.txt', 'ONE\nTWO\nthree\n');
 
   const second = await session.waitForChange({ timeoutMs: 30 });
@@ -108,8 +92,6 @@ test('a burst of frames while a wait is blocked arrives as one hunk of the final
   await session.edit('a.txt', { start: 0, end: 3, text: 'ONE' });
 
   const waiting = session.waitForChange({ timeoutMs: 1_000 });
-  // One replacement arrives as two frames: the delete, then the insert. The wait must report the
-  // room's final text once, not the half-deleted text between the frames.
   fromRoom(engine, 'a.txt', 'ONE\n\n');
   fromRoom(engine, 'a.txt', 'ONE\nTWO\n');
   const report = await waiting;
@@ -150,7 +132,6 @@ test('a report over its size bound says how many changes it left out, and they s
   });
   const session = await joined(engine);
 
-  // The first wait reports each document as an arrival, which is cheap, and takes the watermark.
   const first = await session.waitForChange({ timeoutMs: 100 });
   assert.equal(first.changes.length, 40);
   assert.ok(first.changes.every((change) => change.kind === 'appeared'));
@@ -162,7 +143,6 @@ test('a report over its size bound says how many changes it left out, and they s
   assert.ok(second.changes.length > 0, JSON.stringify(second));
   assert.ok(second.omitted > 0, `the bound did not bite: ${JSON.stringify({ shown: second.changes.length })}`);
 
-  // What the bound left out was not marked reported: the next wait carries it, with no new change.
   const third = await session.waitForChange({ timeoutMs: 100 });
   assert.equal(third.timedOut, false);
   assert.ok(third.changes.length > 0, JSON.stringify(third));
@@ -190,7 +170,6 @@ test('a wait on named paths watches only those, and a change to the rest is not 
   assert.equal(seen.timedOut, false);
   assert.deepEqual(seen.changes.map((change) => change.path), ['a.txt']);
 
-  // `b.txt` was never marked reported by the narrow wait, so the wide one still owes it.
   const wide = await session.waitForChange({ timeoutMs: 30 });
   assert.deepEqual(wide.changes.map((change) => change.path), ['b.txt']);
 });
@@ -234,9 +213,6 @@ test('a room that stops being live ends a wait early rather than leaving it to i
 });
 
 test('leaving under a held wait settles it at once, rather than at a deadline with no room', { timeout: 5_000 }, async () => {
-  // The transport answers a leave while a wait is outstanding, which the read loop never used to
-  // allow. The wait has to be settled by the leave: left to its clock it would re-read a session
-  // that is gone, and the deadline callback is nobody's to catch.
   const engine = new StubEngine({
     listing: ['a.txt'],
     documents: ['a.txt'],
@@ -244,7 +220,6 @@ test('leaving under a held wait settles it at once, rather than at a deadline wi
   });
   const session = await joined(engine);
 
-  // A path the room holds no document for, so nothing is ready and the wait really blocks.
   const waiting = session.waitForChange({ paths: ['b.txt'], timeoutMs: 2_000 });
   const started = Date.now();
   await session.leave();

@@ -1,10 +1,3 @@
-/**
- * The relay this process runs for its own room, spoken to by raw WebSocket clients: minting,
- * joining, membership, rename, the byte-for-byte relay of a sealed frame, and the refusals a
- * connection that never seats itself meets. The engine's own behaviour is held by the session
- * tests against a stub; what is here is the wire this relay answers with.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 

@@ -1,11 +1,3 @@
-/**
- * The session against a real file system: the walk a host publishes, and the clamp every read of
- * a granted path goes through — including the shapes the clamp is not written for, a **directory**
- * that has become a symbolic link out of the folder and a **FIFO** at a leaf.
- *
- * The folders are under this checkout's `.tmp/`, never `/tmp`.
- */
-
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { constants, existsSync, renameSync, statSync } from 'node:fs';
@@ -20,7 +12,6 @@ import { StubEngine, StubFactory, INVITE, refused } from './helpers/stub-engine.
 import { put, remove, scratch } from './helpers/scratch.ts';
 import { until } from './helpers/until.ts';
 
-/** A host whose engine is a stub that already holds the listing the walk produced. */
 async function hostOver(
   root: string,
   engine: StubEngine,
@@ -31,11 +22,6 @@ async function hostOver(
   return { session, engine };
 }
 
-/**
- * A FIFO at `at`, made by `mkfifo` — the one thing here Node has no API for — or the reason this
- * host could not make one. The child is bounded and killed if it does not answer, so a host
- * without the command is a step that says so rather than a suite that hangs on it.
- */
 async function makeFifo(at: string, ms = 5_000): Promise<string | undefined> {
   return await new Promise((resolve) => {
     const child = spawn('mkfifo', [at], { stdio: 'ignore' });
@@ -54,13 +40,6 @@ async function makeFifo(at: string, ms = 5_000): Promise<string | undefined> {
   });
 }
 
-/**
- * What `work` answered within `ms`, or a failure that says it did not answer at all.
- *
- * The guard the FIFO tests below are about is that the call cannot wait on another process, so a
- * call still pending at the deadline is the defect and not a slow host: the bound is the
- * assertion, and the failure carries what this host could still see of the leaf.
- */
 async function answeredWithin<T>(
   what: string,
   ms: number,
@@ -105,8 +84,6 @@ test('a host publishes the walk: the excludes, the ignore files and no descent i
     await put(root, 'secret.pem', 'a secret key');
     await put(outside, 'escaped.txt', 'outside the folder');
 
-    // A link here is not a file of this folder, so the walk neither names it nor reads through
-    // it: what it is a link to is not this host's to publish.
     await symlink(outside, join(root, 'link'));
 
     const walked = await enumerateGrant(root);
@@ -133,8 +110,6 @@ test('a room path under a directory that became a link out of the folder is refu
     await put(root, 'sub/x.txt', 'inside the folder\n');
     await put(outside, 'x.txt', 'outside the folder\n');
 
-    // The listing is taken while `sub` is an ordinary directory of the folder, and the room names
-    // the path from it — which is the whole of what a listing is: a name a peer is holding.
     const walked = await enumerateGrant(root);
     assert.deepEqual(walked.paths, ['a.txt', 'sub/x.txt']);
 
@@ -192,8 +167,6 @@ test('a host answers a hold from its own folder, and a read goes through the sha
     const engine = new StubEngine({ role: 'host', invite: INVITE, listing: walked.paths });
     const { session } = await hostOver(root, engine);
 
-    // The room is holding a path: a hold on a path nothing has arrived for is the ask, and the
-    // host's answer is its own file, read through the clamp.
     engine.emit({ type: 'documentsChanged', documents: ['a.txt'] });
     await until(
       'the host to seed a.txt',
@@ -201,7 +174,6 @@ test('a host answers a hold from its own folder, and a read goes through the sha
       (text) => text === 'from the folder\n',
     );
 
-    // A path the grant would never name, named by the room, is refused and nothing is published.
     engine.emit({ type: 'documentsChanged', documents: ['../outside.txt'] });
     const problems = await until(
       'the refused seed to be recorded',
@@ -212,9 +184,6 @@ test('a host answers a hold from its own folder, and a read goes through the sha
     assert.equal(problems[0]?.cause, 'not-granted');
     assert.deepEqual(engine.calls.filter((call) => call.includes('outside.txt')), []);
 
-    // A file that arrived in the folder after the walk is in the folder but not in the
-    // listing: the room holding its name does not pull it in, exactly as a read of it is
-    // refused, and nothing from it is published.
     await put(root, 'late.txt', 'late text\n');
     engine.emit({ type: 'documentsChanged', documents: ['late.txt'] });
     const lateProblems = await until(
@@ -224,7 +193,6 @@ test('a host answers a hold from its own folder, and a read goes through the sha
     );
     assert.equal(lateProblems.find((row) => row.path === 'late.txt')?.cause, 'not-granted');
     assert.deepEqual(engine.calls.filter((call) => call.includes('late.txt')), []);
-    // A read of a listed path answers with the room's text, which the host itself seeded.
     const read = await session.read('a.txt');
     assert.equal(read.text, 'from the folder\n');
   } finally {
@@ -244,9 +212,6 @@ test('a seed batch stops when the session is left mid-batch', async () => {
       role: 'host',
       invite: INVITE,
       listing: walked.paths,
-      // Leaving at the moment the batch reaches for b.txt: the generation bump is
-      // synchronous, so a batch still holding the old session's listing set stops here
-      // instead of seeding the old folder's b.txt into whatever session follows.
       onHas: (path) => {
         if (path === 'b.txt') {
           leaving = sessionRef?.leave();
@@ -279,10 +244,6 @@ test('a host seeds a path once while a second ask for it is in flight', async ()
     const body = 'from the folder\n';
     await put(root, 'a.txt', body);
     const walked = await enumerateGrant(root);
-    // The room says it is holding the path while this process is opening it. With the real
-    // engine that is the hold's own echo arriving during `open`, and it starts a seed that is
-    // still reading the folder when the read that took the hold asks for the same document:
-    // two callers of one seed, one of them the room's event and one of them the read.
     const engine = new StubEngine({
       role: 'host',
       invite: INVITE,
@@ -306,7 +267,6 @@ test('a host seeds a path once while a second ask for it is in flight', async ()
       ),
       body,
     );
-    // One insertion, not two: the second ask joined the seed already reading the folder.
     assert.deepEqual(
       engine.calls.filter((call) => call.startsWith('insert ')),
       [`insert a.txt 0 ${JSON.stringify(body)}`],
@@ -316,21 +276,6 @@ test('a host seeds a path once while a second ask for it is in flight', async ()
   }
 });
 
-/**
- * The other half of that check-then-act: no second ask is needed for the room to overtake a seed.
- * A hold on a path nothing has arrived for starts a seed, and the document itself can land in the
- * same replica while that seed is reading the folder — after its guard and before its insertion.
- * What arrived is the room's text, and a working copy is the truth only for a path nothing has
- * arrived for: seeding the file on top of it leaves the room holding the text twice, which is what
- * an edit then refuses as an ambiguous `old_string`.
- *
- * The arrival is landed on the microtask that the read's own ask leaves behind, which is inside the
- * folder read: that read is a file system call and settles a turn of the loop later, so this is the
- * window itself and not a race with it. The read joins the seed already in flight, so it answers
- * once the seed has had its say — and the answer is what says whether the file's text went in on
- * top of the room's. The insertion trace is asserted beside it, and the folder text is a different
- * text from the room's so that a doubling cannot be read as agreement.
- */
 test('a host does not seed over a document the room delivers while the folder is being read', async () => {
   const root = await scratch('seed-arrival');
   try {
@@ -338,8 +283,6 @@ test('a host does not seed over a document the room delivers while the folder is
     const roomText = 'from the room\n';
     await put(root, 'a.txt', folderText);
     const walked = await enumerateGrant(root);
-    // `has` is the only ask a seed makes. The first is the seed's own guard, made while the room
-    // held nothing; the second is the read's, and it joins the seed the first one started.
     let looks = 0;
     const engine = new StubEngine({
       role: 'host',
@@ -397,8 +340,6 @@ test('a host puts the room\'s changes on disk, and does not create what the fold
     assert.equal(applied, 'two\n');
     assert.deepEqual(session.status().problems, []);
 
-    // The room has a file this folder does not: creating it means resolving every directory on
-    // the way with the same hold, so it is refused and said out loud rather than half-written.
     engine.remote('new.txt', 'from the room\n');
     engine.emit({ type: 'documentChanged', path: 'new.txt' });
     const problems = await until(
@@ -414,23 +355,12 @@ test('a host puts the room\'s changes on disk, and does not create what the fold
   }
 });
 
-/**
- * The empty answer and the absent answer are two different things, and only one of them is the
- * room saying a file is empty.
- *
- * `text()` answers `''` for a path this replica holds no document for, and `has` is the question
- * that tells that from a document the room sent with no text in it (`§13.5`). A write-back that
- * read the empty answer as the room's own would empty the host's file — the whole of it, with no
- * further event coming to put it back — so the change is refused and recorded instead.
- */
 test('a change for a path this replica holds no document for leaves the file alone', async () => {
   const root = await scratch('empty-write');
   try {
     const before = 'the host wrote this\n';
     await put(root, 'a.txt', before);
     const walked = await enumerateGrant(root);
-    // The room's open set names the path — some seat is holding it — while nothing has arrived
-    // here: the engine answers `''` and `has` answers false.
     const engine = new StubEngine({
       role: 'host',
       invite: INVITE,
@@ -441,8 +371,6 @@ test('a change for a path this replica holds no document for leaves the file alo
     const { session } = await hostOver(root, engine);
 
     engine.emit({ type: 'documentChanged', path: 'a.txt' });
-    // The write-back has two possible endings — a write, or a note — and the folder is the clock
-    // for whichever this build takes. Which one it has to be is what the assertions say.
     await until(
       'the change to be applied or refused',
       async () => ({
@@ -465,13 +393,6 @@ test('a change for a path this replica holds no document for leaves the file alo
   }
 });
 
-/**
- * The other side of the same question, and the reason the write-back has to ask it: a document the
- * room holds with no text in it is a real answer — the engine publishes one by naming the path
- * with a mark it then removes, because a `Y.Text` with nothing under it is a document no update
- * carries — so the host's file follows it to empty. A guard that refused every empty text would
- * leave the folder diverged from a room that said so.
- */
 test('a change for a document the room holds empty still empties the file', async () => {
   const root = await scratch('empty-document');
   try {
@@ -503,17 +424,9 @@ test('a change for a document the room holds empty still empties the file', asyn
 test('a second change for a path waits for the write-back before it, and the last text lands', async () => {
   const root = await scratch('write-back-order');
   try {
-    // Two changes for one path, the second landing in the window the first write-back opens
-    // between reading the replica and writing the folder — a peer typing faster than the folder
-    // follows. A write-back is a read, an emptying and a write of the same leaf, so two of them
-    // overlapped can leave one text's head over another's tail, or leave the older text on disk
-    // with no further change coming to correct it. The folder and the room both hold a
-    // session-wide text here, because that is what makes each of those reads long enough for the
-    // window to be a real one on this machine.
     const wide = 'x'.repeat(MAX_GRANT_FILE_BYTES - 32);
     const older = `${'A'.repeat(MAX_GRANT_FILE_BYTES - 32)}\n`;
     const newer = 'new\n';
-    // Three landings, each one a race the chain has to lose nothing in.
     for (let round = 0; round < 3; round += 1) {
       await put(root, 'a.txt', `${wide}\n`);
       let landed = false;
@@ -523,7 +436,6 @@ test('a second change for a path waits for the write-back before it, and the las
         listing: ['a.txt'],
         documents: ['a.txt'],
         texts: new Map([['a.txt', older]]),
-        // The room moves on while the write-back has the text it read and has not written it.
         onText: (path, stub) => {
           if (!landed) {
             landed = true;
@@ -561,8 +473,6 @@ test('a write reaches a nested path through the directories the folder holds', a
     assert.equal(await readFile(join(root, 'sub/deep/x.txt'), 'utf8'), 'from the room\n');
     assert.equal(await readFile(join(outside, 'x.txt'), 'utf8'), 'outside the folder\n');
 
-    // The leaf is a name of the directory that holds it, so a segment the folder does not hold is
-    // the same `missing` a name that is not there is, whether or not something outside holds it.
     assert.deepEqual(await writeGrantedFile(root, 'sub/elsewhere/x.txt', 'from the room\n'), {
       kind: 'refused',
       cause: 'missing',
@@ -579,8 +489,6 @@ test('a host keeps its own folder true to an edit it applied, and a guest writes
   try {
     await put(root, 'a.txt', 'one\n');
     const walked = await enumerateGrant(root);
-    // `onText` is the room's own text being read by a write-back, which is the point a write-back
-    // has looked at both sides of the comparison it decides with.
     let echoed = 0;
     const engine = new StubEngine({
       role: 'host',
@@ -597,16 +505,12 @@ test('a host keeps its own folder true to an edit it applied, and a guest writes
     const outcome = await session.write('a.txt', 'two\n');
     assert.equal(outcome.disk, 'written');
     assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'two\n');
-    // The room's own echo of that edit is not a second write, and the assertion is made after the
-    // write-back it starts has read the room rather than beside it: an echo that had a problem to
-    // record or a second write to make would have made it by this point.
     const beforeEcho = echoed;
     engine.emit({ type: 'documentChanged', path: 'a.txt' });
     await until('the room\'s echo to be read', () => echoed, (seen) => seen > beforeEcho, 1_000);
     assert.deepEqual(session.status().problems, []);
     assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'two\n');
 
-    // A guest has no folder of its own, so an incoming change is a document and nothing else.
     let guestReads = 0;
     const guestEngine = new StubEngine({
       listing: ['a.txt'],
@@ -620,9 +524,6 @@ test('a host keeps its own folder true to an edit it applied, and a guest writes
     await guest.join({ invite: INVITE, displayName: 'agent' });
     guestEngine.remote('a.txt', 'from the room\n');
     guestEngine.emit({ type: 'documentChanged', path: 'a.txt' });
-    // The host's own echo, landed after the guest's change, is the clock for the guest's step:
-    // its write-back is answered in the turn it is queued in, before it could ask the room for
-    // anything, so a host write-back that has since read the folder is long past it.
     const beforeGuest = echoed;
     engine.emit({ type: 'documentChanged', path: 'a.txt' });
     await until('the host\'s later echo to be read', () => echoed, (seen) => seen > beforeGuest, 1_000);
@@ -644,9 +545,6 @@ test('a write into the shared folder resolves the path itself, so a link swapped
     await put(outside, 'x.txt', 'outside the folder\n');
     await put(outside, 'elsewhere.txt', 'outside the folder\n');
 
-    // A plain file of the folder when the room's change was read — which is the state the walk
-    // recorded and the read accepts — and a link by the time the write happens. A write that
-    // resolves the name again follows it out of the grant; the clamp refuses it where it opens.
     await rm(join(root, 'sub'), { recursive: true });
     await symlink(outside, join(root, 'sub'));
     await rm(join(root, 'leaf.txt'));
@@ -663,12 +561,10 @@ test('a write into the shared folder resolves the path itself, so a link swapped
     assert.equal(await readFile(join(outside, 'x.txt'), 'utf8'), 'outside the folder\n');
     assert.equal(await readFile(join(outside, 'elsewhere.txt'), 'utf8'), 'outside the folder\n');
 
-    // And a path the folder holds is written through the same clamp, whole.
     await put(root, 'kept.txt', 'one\n');
     assert.deepEqual(await writeGrantedFile(root, 'kept.txt', 'two\n'), { kind: 'written' });
     assert.equal(await readFile(join(root, 'kept.txt'), 'utf8'), 'two\n');
 
-    // A path the folder does not hold is refused rather than created.
     assert.deepEqual(await writeGrantedFile(root, 'new.txt', 'from the room\n'), {
       kind: 'refused',
       cause: 'missing',
@@ -683,10 +579,6 @@ test('a write into the shared folder resolves the path itself, so a link swapped
 test('a write lands the text it was given whole, and nothing of a longer one behind', async () => {
   const root = await scratch('write-whole');
   try {
-    // The text is read back rather than the write's answer taken for it, because the answer is
-    // what a write reported while the file is what the host's folder now holds. A write replaces
-    // the file rather than overwriting it in place, so the text written is the whole of it: none
-    // of a longer text before it may survive past the new one's end.
     await put(root, 'a.txt', 'ada types here\n');
     assert.deepEqual(await writeGrantedFile(root, 'a.txt', 'grace types here\n'), { kind: 'written' });
     assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'grace types here\n');
@@ -694,7 +586,6 @@ test('a write lands the text it was given whole, and nothing of a longer one beh
     assert.deepEqual(await writeGrantedFile(root, 'a.txt', 'bo\n'), { kind: 'written' });
     assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'bo\n');
 
-    // And a longer text over that shorter one is the shorter one replaced in full.
     assert.deepEqual(await writeGrantedFile(root, 'a.txt', 'a longer line again\n'), { kind: 'written' });
     assert.equal(await readFile(join(root, 'a.txt'), 'utf8'), 'a longer line again\n');
   } finally {
@@ -705,9 +596,6 @@ test('a write lands the text it was given whole, and nothing of a longer one beh
 test('a leaf over the size a session carries is refused, and left as it was', async () => {
   const root = await scratch('write-bound');
   try {
-    // A file this size is one the read refuses, so the room's text for it is not this host's to
-    // write either. What the refusal may not do is empty the file on the way to saying no: a leaf
-    // truncated as it is opened has been destroyed by the time anything about it is judged.
     const over = 'x'.repeat(MAX_GRANT_FILE_BYTES + 1);
     await put(root, 'big.txt', over);
     assert.deepEqual(await writeGrantedFile(root, 'big.txt', 'small\n'), {
@@ -720,15 +608,6 @@ test('a leaf over the size a session carries is refused, and left as it was', as
   }
 });
 
-/**
- * A leaf the open is what waits on.
- *
- * `open(O_WRONLY)` on a FIFO with no reader blocks until some process reads it, so a write leaf
- * opened without `O_NONBLOCK` is a write-back that never returns: the room's change is never
- * applied to the folder and nothing is recorded in `problems`, because the call that would record
- * it has not come back. The bound here *is* the assertion, and a run that fails it prints what the
- * host could still see of the leaf.
- */
 test('a FIFO at a granted path is refused by the write clamp rather than waited on', async (t) => {
   const root = await scratch('write-fifo');
   try {
@@ -748,8 +627,6 @@ test('a FIFO at a granted path is refused by the write clamp rather than waited 
     );
     assert.equal(statSync(join(root, 'pipe')).isFIFO(), true, 'the refusal changed the leaf');
 
-    // A reader holding the other end means the same open succeeds without the flag. The type is
-    // still what refuses the write, read off the descriptor, so the guard is not what decides.
     const reader = await open(join(root, 'pipe'), constants.O_RDONLY | constants.O_NONBLOCK);
     try {
       assert.deepEqual(await writeGrantedFile(root, 'pipe', 'from the room\n'), {
@@ -764,14 +641,6 @@ test('a FIFO at a granted path is refused by the write clamp rather than waited 
   }
 });
 
-/**
- * The read side of the same leaf, which is not given the flag and does not need it.
- *
- * `open(O_RDONLY)` on a FIFO with no writer answers rather than waits, so the read's open is not
- * where a FIFO could block; the type is what refuses it, off the name's own `lstat` and again off
- * the descriptor, and the bytes are never read. The walk leaves it out for the same reason — a
- * session carries text files — so a FIFO is not a path this host publishes either.
- */
 test('a FIFO at a granted path is refused by the read, and the walk does not name it', async (t) => {
   const root = await scratch('read-fifo');
   try {
@@ -796,16 +665,6 @@ test('a FIFO at a granted path is refused by the read, and the walk does not nam
   }
 });
 
-/**
- * The shape the issue names: the leaf is a plain file when the write-back reads it and a FIFO by
- * the time the write opens it, which is a path component swapped while the write-back is in
- * flight. The stub's `onText` is that moment — the read has answered and the write has not run —
- * and the swap is a rename, so the folder is the same one the read accepted.
- *
- * What has to be true afterwards is that the session came back: the refusal is in `problems` with
- * the write's own reason, the room's text did not reach the FIFO, and nothing is left waiting on
- * the leaf.
- */
 test('a room change whose leaf becomes a FIFO in flight is refused, and said in problems', async (t) => {
   const root = await scratch('fifo-swap');
   try {

@@ -1,9 +1,3 @@
-/**
- * The session an agent drives, against a stub engine: the state it holds, what it refuses, the
- * edit path and the invite round trip. The real file system gets its own file
- * (`session-grant.test.ts`) — this one is about the adapter's own decisions.
- */
-
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -52,21 +46,15 @@ test('hosting hands the folder to the engine, reports the room and answers with 
     assert.equal(hosted.roomId, 'room-1');
     assert.equal(hosted.role, 'host');
     assert.equal(hosted.inviteUrl, INVITE);
-    // The same room, token and fragment over the browser's scheme, at the page's root.
     assert.equal(
       hosted.pageUrl,
       `http://room.example/?room=room-1&token=tok-1#k=${'a'.repeat(43)}&h=${'b'.repeat(43)}`,
     );
-    // The walk's own listing, sorted, with the excludes, the ignore file and the repository
-    // exclude all applied — and nothing above the folder read (`core.excludesFile` is not asked).
     assert.deepEqual(hosted.paths, ['.gitignore', 'a.txt', 'src/kept.txt']);
     assert.equal(hosted.cut, undefined);
-    // The listing was in the engine's hands before the room was minted, and the base was read
-    // in the one spelling the engine dials.
     assert.deepEqual(factory.hosted[0]?.listing.current(), ['.gitignore', 'a.txt', 'src/kept.txt']);
     assert.equal(factory.hosted[0]?.baseUrl, 'ws://room.example');
     assert.equal(session.status().live, true);
-    // The room's listing is the engine's answer, and a host's engine is the one this walk fed.
     engine.listing = hosted.paths;
     assert.deepEqual(session.grantedPaths(), ['.gitignore', 'a.txt', 'src/kept.txt']);
   } finally {
@@ -117,7 +105,6 @@ test('a host the engine will not open stops the relay it started', async () => {
   }
 });
 
-
 test('a server address the engine cannot dial is refused before anything is opened', async () => {
   const session = new Session({ engines: new StubFactory() });
   await assert.rejects(
@@ -147,8 +134,6 @@ test('a host the engine will not open is refused, without the address it was dia
     );
     assert.equal(session.hasSession(), false, 'a host that never came up holds nothing');
 
-    // An invite handed where an address belongs is a link with a key in its fragment, and this
-    // refusal is prose a caller may log: no part of it is repeated back.
     await assert.rejects(
       session.host({ root, serverUrl: INVITE, displayName: 'agent' }),
       (error: unknown) => {
@@ -186,14 +171,12 @@ test('a second host or join is refused, naming the live session, and leaving fre
       session.join({ invite: INVITE, displayName: 'agent' }),
       refused('busy'),
     );
-    // The two refusals opened nothing: the first room is still the one this process holds.
     assert.equal(factory.hosted.length, 1);
     assert.equal(factory.joined.length, 0);
 
     await session.leave();
     assert.equal(session.hasSession(), false);
     assert.throws(() => session.status(), refused('no-session'));
-    // A host's leave ends the room for every seat, and then ends this connection.
     assert.deepEqual(factory.hostResult?.calls.slice(-2), ['closeRoom', 'disconnect']);
     assert.equal(factory.hostResult?.connected, false);
 
@@ -206,9 +189,6 @@ test('a second host or join is refused, naming the live session, and leaving fre
 });
 
 test('two hosts asked for at once open one room, and the second is refused', async () => {
-  // The transport answers each request on its own, so these two really are in flight together:
-  // the one-live-session rule has to hold across the walk and the engine call, not just up to the
-  // first await, or one process ends up holding two rooms.
   const root = await scratch('busy-at-once');
   try {
     await put(root, 'a.txt', 'one\n');
@@ -237,14 +217,12 @@ test('joining hands the engine the whole link and reports the room, the role and
   const session = new Session({ engines: factory });
   const joined = await session.join({ invite: `  ${INVITE}  `, displayName: 'agent' });
 
-  // The fragment is what makes the link a key rather than an address, so it is handed on whole.
   assert.equal(factory.joined[0]?.invite, INVITE);
   assert.equal(factory.joined[0]?.displayName, 'agent');
   assert.equal(joined.roomId, 'room-9');
   assert.equal(joined.role, 'guest');
   assert.deepEqual(joined.paths, ['a.txt', 'src/b.txt']);
   assert.equal(joined.pathCount, 2);
-  // A joiner has no invite of its own: it was invited.
   assert.equal(session.inviteUrl(), undefined);
   assert.equal(session.status().documents.length, 1);
 });
@@ -273,9 +251,6 @@ test('a join asked for with nothing to dial reads back as the failure it was', a
   factory.joinError = new Error('nothing to dial');
   const session = new Session({ engines: factory });
 
-  // An invite of nothing is what an empty or whitespace `invite` trims to, and there is no key
-  // in it to take out: a masking that split on the empty string would put `[invite]` between
-  // every character of the message instead.
   await assert.rejects(
     session.join({ invite: '   ', displayName: 'agent' }),
     (error: unknown) => {
@@ -302,15 +277,11 @@ test('participants carry the room\'s names and roles, and awareness only where i
     { peerId: 'p-self', displayName: 'agent', role: 'guest', aware: false, self: true },
     { peerId: 'p-ada', displayName: 'ada', role: 'host', aware: true, self: false, path: 'a.txt' },
   ]);
-  // Identity is published and a cursor is not: the only awareness call a session makes is none.
   assert.deepEqual(engine.calls.filter((call) => call.startsWith('setSelection')), []);
   assert.deepEqual(engine.calls.filter((call) => call.startsWith('setAwareness')), []);
 });
 
 test('a listing that never arrived is recorded, not answered as an empty room', async () => {
-  // A guest that opened with no documents and no listing: through this interface an empty folder
-  // and a listing still on its way are the same absent number, and the wait is what tells them
-  // apart. The wait ending is a fact about the join, so it is kept rather than dropped.
   const engine = new StubEngine({ role: 'guest' });
   const session = new Session({ engines: new StubFactory(engine), grantWaitMs: 20 });
 
@@ -322,7 +293,6 @@ test('a listing that never arrived is recorded, not answered as an empty room', 
   assert.equal(problems.length, 1, JSON.stringify(problems));
   assert.equal(problems[0]?.cause, 'timed-out');
   assert.match(problems[0]?.message ?? '', /20 ms/);
-  // And a listing that did arrive is not recorded: an empty folder is not a problem.
   engine.listing = ['a.txt'];
   const listed = new Session({ engines: new StubFactory(new StubEngine({ listing: ['a.txt'] })) });
   await listed.join({ invite: INVITE, displayName: 'agent' });
@@ -343,7 +313,6 @@ test('an edit is published as the replica\'s difference, and the hold is given u
   assert.equal(engine.text('a.txt'), '1 two\n');
   assert.equal(outcome.path, 'a.txt');
   assert.equal(outcome.length, 6);
-  // A guest writes nothing: there is no mirror and no folder of its own.
   assert.equal(outcome.disk, 'none');
   assert.deepEqual(
     engine.calls.filter((call) => /^(insert|delete) /.test(call)),
@@ -356,9 +325,6 @@ test('an edit is published as the replica\'s difference, and the hold is given u
 });
 
 test('two edits of one path are not interleaved: the second opens after the first has closed', async () => {
-  // Concurrency between a wait and an edit is the point; concurrency between two edits of one
-  // path is not. Both are issued at once, and the second must take its hold only after the first
-  // has published and given its hold up.
   const engine = new StubEngine({
     listing: ['a.txt'],
     documents: ['a.txt'],
@@ -389,7 +355,6 @@ test('a write replaces the text through the same local-change path', async () =>
 
   const outcome = await session.write('a.txt', 'new\r\ntext\r\n');
 
-  // The replica is LF-only, whoever wrote it (`toCrdt`).
   assert.equal(engine.text('a.txt'), 'new\ntext\n');
   assert.equal(outcome.length, 9);
 });
@@ -522,14 +487,6 @@ test('a read the room never answers ends at its deadline, saying what it saw', a
   assert.equal(engine.calls.includes('close a.txt'), true);
 });
 
-/**
- * The second half of the same wait. A connection whose key no state commits publishes nothing but
- * its announcement (`§13.1`'s step 4) — the hold it just took included — so the room has not been
- * asked for the document and owes no answer to it. `§7.1` lets the host that folds that
- * announcement into its publish window take a whole `awareness_renew_ms` to send the state that
- * commits the seat, and the document follows that state: a wait that starts on the document's own
- * deadline instead refuses a hold the room would have answered.
- */
 test('a read waits for the room to commit this seat before it times the document out', async () => {
   const engine = new StubEngine({
     listing: ['a.txt'],
@@ -555,11 +512,6 @@ test('a read waits for the room to commit this seat before it times the document
   );
 });
 
-/**
- * The wait for the seat is bounded by the room's own clock and says which wait expired: a room
- * that never commits this connection must not hold a read open for ever, and the sentence has to
- * name what was missing rather than reporting the document's deadline for it.
- */
 test('a seat the room never commits gives up on the room\'s clock, not the document\'s', async () => {
   const engine = new StubEngine({
     listing: ['a.txt'],
@@ -596,17 +548,10 @@ test('the room\'s own events are what the session reports about itself', async (
   engine.emit({ type: 'roomGone', reason: 'the host left' });
   assert.equal(session.status().live, false);
 
-  // A rename is the identity this seat publishes; the cursor is the other half, and only when
-  // the session was opened for it.
   await session.rename('somebody else');
   assert.equal(engine.calls.includes('rename somebody else'), true);
 });
 
-/**
- * The cursor, which is off unless the session asks for it. A read names the start of the file
- * because that is the only place a read can honestly point at, and an edit names the end of the
- * range it changed, which is where the edit happened.
- */
 test('a read with the cursor on publishes a caret at the start of the file', async () => {
   const engine = new StubEngine({
     listing: ['a.txt'],
@@ -635,7 +580,6 @@ test('an edit with the cursor on publishes the end of the range it changed', asy
 
   await session.edit('a.txt', { start: 0, end: 3, text: '1' });
 
-  // `one` became `1`, so the change is [0, 1) and the caret lands at its end.
   assert.deepEqual(
     engine.calls.filter((call) => call.startsWith('setSelection')),
     ['setSelection a.txt 1..1'],
@@ -656,14 +600,11 @@ test('a published cursor is renewed on the room\'s clock and stops when the sess
   const published = (): number =>
     engine.calls.filter((call) => call === 'setSelection a.txt 0..0').length;
   assert.equal(published(), 1, 'the read published once');
-  // The room advertises a 25 ms renewal window, so a 2 s deadline is eighty of them: three
-  // publishes cannot be the one the read made.
   await until('the cursor to be renewed more than once', published, (count) => count >= 3, 2_000);
 
   await session.leave();
   const atLeave = published();
   assert.equal(engine.calls.includes('setAwareness null'), true, 'leaving left the caret behind');
-  // Seven windows with no renewal: a timer that outlived the leave would have published again.
   await new Promise((settle) => setTimeout(settle, 175));
   assert.equal(published(), atLeave, 'the renewal outlived the session');
 });
@@ -687,4 +628,3 @@ test('with the cursor off a read and an edit publish nothing at all', async () =
     [],
   );
 });
-

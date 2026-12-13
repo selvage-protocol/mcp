@@ -1,14 +1,3 @@
-/**
- * The end-to-end proof for the shape a live session doubled a document in: a host shares a
- * folder, a person joins and types a line, and the host then waits, reads and makes several
- * `edit_file` calls in a row.
- *
- * Nothing is stubbed: two MCP servers over their own stdio and one room on a real `selvaged`.
- * Every assertion is the whole text as the room holds it and as the host's folder holds it, and
- * the number of times each part appears — a room holding a document twice answers with it twice,
- * and so does the folder that follows it.
- */
-
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -19,7 +8,6 @@ import { put, scratch } from '../helpers/scratch.ts';
 import { RealSelvaged } from '../helpers/selvaged.ts';
 import { until } from '../helpers/until.ts';
 
-/** The document the live session's folder held, before the host's own edits. */
 const BEFORE = [
   '# Notes',
   '',
@@ -40,11 +28,9 @@ const BEFORE = [
   '',
 ].join('\n');
 
-/** The line the person typed, and the reply the host writes back under it. */
 const PERSON = 'hello, how are you :3';
 const REPLY = 'Doing well. Your line reached me as a diff hunk on line 13, …';
 
-/** How many times `needle` appears in `hay`. */
 function copies(hay: string, needle: string): number {
   return hay.split(needle).length - 1;
 }
@@ -84,19 +70,16 @@ test('a guest types, the host waits, reads and edits: the document stays one cop
     STEP_MS,
   );
 
-  // The person types a line between the scratch bullet and the Try this heading.
   await guest.call('edit_file', {
     path: 'notes.md',
     old_string: '## Try this',
     new_string: `${PERSON}\n\n## Try this`,
   });
 
-  // The host waits for it, as the live session's host did before its edits.
   const wait = await host.raw('wait_for_change', { paths: ['notes.md'], timeout_ms: 20_000 }, STEP_MS * 2);
   assert.ok(!wait.startsWith('no change within'), `the wait timed out instead of returning the edit: ${wait}`);
   assert.match(wait, /^notes\.md: changed \(\d+ characters now\)$/m, wait);
 
-  // The host reads the document as the room holds it, then edits three times in a row.
   const read = await host.call('read_file', { path: 'notes.md' });
   assert.equal(copies(read, PERSON), 1, `the room held the person's line ${copies(read, PERSON)} times before the edits`);
 
@@ -120,7 +103,6 @@ test('a guest types, the host waits, reads and edits: the document stays one cop
   });
   assert.match(third, /1 replacement\(s\)/, third);
 
-  // The room's own text, read by the seat that typed into it, and the host's folder.
   const inRoom = await guest.call('read_file', { path: 'notes.md' });
   const onDisk = await readFile(join(hostFolder, 'notes.md'), 'utf8');
 
@@ -131,13 +113,3 @@ test('a guest types, the host waits, reads and edits: the document stays one cop
   assert.equal(onDisk, inRoom, 'the host\'s folder and the room hold different text');
   assert.equal(await host.call('read_file', { path: 'notes.md' }), inRoom, 'the two seats read different text');
 });
-
-/**
- * The doubling a live session saw, reproduced: the host answers the person by sending back the
- * copy of the document it read *before* they typed, with the reply appended — a whole piece of
- * the document written through a line-level tool. Without the refusal the room holds that copy
- * twice, with the person's own line appearing once, which is exactly what they reported.
- *
- * The last step is the same reply written the way the tool is for, so the test also says that
- * what is refused is the repeat and not the reply.
- */

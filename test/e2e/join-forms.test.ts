@@ -1,10 +1,3 @@
-/**
- * The two forms `session_host` answers with, proven against a real server: a peer joins with the
- * page link a person would open, and a peer joins with the client invite, and both land in the
- * host's room. This is the defect the page link exists for — a person handed the client form —
- * so the proof is a real `selvaged` and a real join, never a parse alone.
- */
-
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -50,8 +43,6 @@ test('a peer joins with the page link and a peer with the client invite, both in
   const page = linkOf(hosted, 'page');
   const invite = linkOf(hosted, 'invite');
 
-  // The two links are one invitation: the same room, token and key fragment, over the page's
-  // scheme and the socket's.
   const pageUrl = new URL(page);
   const inviteUrl = new URL(invite);
   assert.equal(pageUrl.protocol, 'http:');
@@ -62,17 +53,14 @@ test('a peer joins with the page link and a peer with the client invite, both in
   assert.ok(pageUrl.hash.includes('#k='), `the page link carries no room key: ${page}`);
   assert.ok(pageUrl.hash.includes('&h='), `the page link carries no host key: ${page}`);
 
-  // The person's link seats a peer.
   const pageJoined = await byPage.call('session_join', { invite: page });
   assert.match(pageJoined, /^joined room \S+ as guest,/, `the page link did not seat a peer: ${pageJoined}`);
   assert.ok(pageJoined.includes(room), `the page link joined another room: ${pageJoined}`);
 
-  // The client link seats a peer in the same room.
   const inviteJoined = await byInvite.call('session_join', { invite });
   assert.match(inviteJoined, /^joined room \S+ as guest,/, `the invite did not seat a peer: ${inviteJoined}`);
   assert.ok(inviteJoined.includes(room), `the invite joined another room: ${inviteJoined}`);
 
-  // The room holds all three seats: the host, the page joiner and the invite joiner.
   await until(
     'the host to see both joiners',
     () => host.raw('session_status'),
