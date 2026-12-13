@@ -174,7 +174,7 @@ test('a wrong token is refused by name, and a first frame that is no hello is re
   }
 });
 
-test('the relay answers /meta in the wire shape a client reads it by', async () => {
+test('the relay answers /meta in the wire shape a client reads it by, refuses upgrades elsewhere, and ends its listener on stop', async () => {
   const relay = await startHostRelay({ advertiseHost: '127.0.0.1' });
   try {
     const base = relay.baseUrl.replace('ws://', 'http://');
@@ -190,17 +190,17 @@ test('the relay answers /meta in the wire shape a client reads it by', async () 
     assert.equal(meta.keepalive?.room_grace_ms, 30_000);
     const missing = await fetch(`${base}/elsewhere`);
     assert.equal(missing.status, 404);
+
+    await assert.rejects(connect(`${relay.baseUrl}/elsewhere`), /404/);
+
+    await relay.stop();
+    await assert.rejects(connect(`${relay.baseUrl}/session`), /ECONNREFUSED/);
   } finally {
+
     await relay.stop();
   }
 });
 
-test('stopping the relay ends its listener', async () => {
-  const relay = await startHostRelay({ advertiseHost: '127.0.0.1' });
-  const url = `${relay.baseUrl}/session`;
-  await relay.stop();
-  await assert.rejects(connect(url), /ECONNREFUSED/);
-});
 
 test('a frame that is no envelope is refused before hello and answered after it, seated either way', async () => {
   const relay = await startHostRelay({ advertiseHost: '127.0.0.1' });
@@ -286,14 +286,6 @@ test('names are seated trimmed, and a name carrying a control character is refus
   }
 });
 
-test('an upgrade off the session endpoint is not answered', async () => {
-  const relay = await startHostRelay({ advertiseHost: '127.0.0.1' });
-  try {
-    await assert.rejects(connect(`${relay.baseUrl}/elsewhere`), /404/);
-  } finally {
-    await relay.stop();
-  }
-});
 
 test('two real sessions host and join through the relay this process runs', async () => {
   const root = await scratch('host-relay-real');

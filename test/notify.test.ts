@@ -61,28 +61,20 @@ test('the channel frames one activity as one notifications/message with structur
       },
     },
   ]);
-});
 
-test('a client that asks for a higher level hears none of these info messages', () => {
-  const channel = new ActivityChannel();
-  const sent: JsonRpcNotification[] = [];
-  channel.attach((message) => sent.push(message));
-  const activity: Activity = {
-    kind: 'peers',
-    joined: ['dana'],
-    left: [],
-  };
-
+  const peers: Activity = { kind: 'peers', joined: ['dana'], left: [] };
   channel.setLevel('warning');
-  channel.deliver(activity);
-  assert.equal(sent.length, 0, 'a warning floor silences an info message');
+  channel.deliver(peers);
+  assert.equal(sent.length, 1, 'a warning floor silences an info message');
   channel.setLevel('info');
-  channel.deliver(activity);
-  assert.equal(sent.length, 1, 'the level the message is at passes its own floor');
+  channel.deliver(peers);
+  assert.equal(sent.length, 2, 'the level the message is at passes its own floor');
   channel.setLevel('debug');
-  channel.deliver(activity);
-  assert.equal(sent.length, 2);
+  channel.deliver(peers);
+  assert.equal(sent.length, 3);
 });
+
+
 
 test('a room change is announced as a bounded delta, and announcing it does not consume it', async () => {
   const engine = stub();
@@ -106,18 +98,16 @@ test('a room change is announced as a bounded delta, and announcing it does not 
   const report = await session.waitForChange({ timeoutMs: 30 });
   assert.equal(report.changes.length, 1);
   assert.deepEqual(report.changes[0]?.hunk, announced.hunk);
-});
 
-test('a document arriving is announced as an arrival with no hunk invented for it', async () => {
-  const engine = new StubEngine({ listing: ['a.txt'], documents: [], texts: new Map() });
-  const activities: Activity[] = [];
-  await announcing(engine, activities);
-  fromRoom(engine, 'a.txt', 'new\n');
-  assert.equal(activities.length, 1);
-  const announced = activities[0];
-  assert.equal(announced?.kind, 'document');
-  assert.equal(announced?.kind === 'document' ? announced.appeared : undefined, true);
-  assert.deepEqual(announced?.kind === 'document' ? announced.hunk : undefined, []);
+  const arriving = new StubEngine({ listing: ['a.txt'], documents: [], texts: new Map() });
+  const arrivalActivities: Activity[] = [];
+  await announcing(arriving, arrivalActivities);
+  fromRoom(arriving, 'a.txt', 'new\n');
+  assert.equal(arrivalActivities.length, 1);
+  const arrival = arrivalActivities[0];
+  assert.equal(arrival?.kind, 'document');
+  assert.equal(arrival?.kind === 'document' ? arrival.appeared : undefined, true);
+  assert.deepEqual(arrival?.kind === 'document' ? arrival.hunk : undefined, []);
 });
 
 test('peers joining and leaving are announced by name, bounded to a handful', async () => {
@@ -146,23 +136,16 @@ test('one path cannot storm the client: a burst is one message per window', asyn
     fromRoom(engine, 'a.txt', `ONE\nchange ${at}\n`);
   }
   assert.equal(activities.length, 1, JSON.stringify(activities));
-});
 
-test('the whole client cannot be stormed either: a window holds at most twenty messages', async () => {
   const paths = Array.from({ length: 40 }, (_, at) => `p${String(at).padStart(2, '0')}.txt`);
-  const engine = new StubEngine({
-    listing: paths,
-    documents: [],
-    texts: new Map(),
-  });
-  const activities: Activity[] = [];
-  await announcing(engine, activities);
-
+  const stormEngine = new StubEngine({ listing: paths, documents: [], texts: new Map() });
+  const stormActivities: Activity[] = [];
+  await announcing(stormEngine, stormActivities);
   for (const path of paths) {
-    fromRoom(engine, path, 'first\n');
+    fromRoom(stormEngine, path, 'first\n');
   }
-  assert.ok(activities.length <= 20, `a window let ${activities.length} through`);
-  assert.ok(activities.length > 0);
+  assert.ok(stormActivities.length <= 20, `a window let ${stormActivities.length} through`);
+  assert.ok(stormActivities.length > 0);
 });
 
 test('malformed notifications keep both baselines and the rate window for valid recovery', async (t) => {

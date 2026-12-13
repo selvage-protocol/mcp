@@ -72,19 +72,19 @@ test('initialize answers with the negotiated version, the tool capability and it
   assert.deepEqual(result['serverInfo'], { name: 'selvage-mcp', version: PACKAGE_VERSION });
   assert.equal(assertMessagesOnly(server.rawStdout()).length, 1);
   assert.equal((await server.close()).code, 0);
-});
 
-test('a revision this server does not speak is answered with the latest one it does', async (t) => {
-  const server = start(t);
-  server.send(initialize(1, '2026-07-28'));
-  const result = (await server.nextResult(1, 'the initialize result')) as Record<string, unknown>;
+  const unknown = start(t);
+  unknown.send(initialize(1, '2026-07-28'));
+  const latest = (await unknown.nextResult(1, 'the initialize result')) as Record<string, unknown>;
   assert.equal(
-    result['protocolVersion'],
+    latest['protocolVersion'],
     '2025-11-25',
     'a version in the client SDKs own supported list, so the client does not have to disconnect',
   );
-  await server.close();
+  await unknown.close();
 });
+
+
 
 test('a request before initialize is refused, and ping is not', async (t) => {
   const server = start(t);
@@ -152,10 +152,16 @@ test('a line that is not JSON is refused without an id, and the connection stays
   assert.ok(!('id' in message), `the id was not readable, so it is omitted: ${line}`);
   const error = message['error'] as Record<string, unknown>;
   assert.equal(error['code'], -32700);
+  await server.waitForDiagnostic('refusing a malformed message', 'the stderr diagnostic');
+  assert.ok(
+    server.stderr().startsWith('selvage-mcp:'),
+    `a diagnostic is named for the process that wrote it: ${JSON.stringify(server.stderr())}`,
+  );
 
   server.send(ping(1));
   assert.deepEqual(await server.nextResult(1, 'the ping after a malformed line'), {});
   await server.close();
+  assert.equal(assertMessagesOnly(server.rawStdout()).length, 2, server.report());
 });
 
 test('a null id and a batch are refused, and neither echoes a null id', async (t) => {
@@ -219,25 +225,6 @@ test('an argument set that does not fit the method is invalid params, not a cras
   await server.close();
 });
 
-test('stdout carries nothing but protocol messages, and a diagnostic goes to stderr', async (t) => {
-  const server = start(t);
-  server.send(initialize(1, '2025-11-25'));
-  await server.nextResult(1, 'the initialize result');
-  server.sendRaw('} not json {');
-  const line = await server.nextLine('the parse error');
-  const refused = JSON.parse(line) as Record<string, unknown>;
-  assert.equal(refused['jsonrpc'], '2.0');
-  assert.equal((refused['error'] as Record<string, unknown>)['code'], -32700);
-
-  await server.waitForDiagnostic('refusing a malformed message', 'the stderr diagnostic');
-  const messages = assertMessagesOnly(server.rawStdout());
-  assert.equal(messages.length, 2, server.report());
-  assert.ok(
-    server.stderr().startsWith('selvage-mcp:'),
-    `a diagnostic is named for the process that wrote it: ${JSON.stringify(server.stderr())}`,
-  );
-  await server.close();
-});
 
 test('console methods in the child reach stderr, never the protocol stream', async (t) => {
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {
@@ -377,7 +364,7 @@ test('a room that never answers is bounded, and the process still follows its cl
 });
 
 test('a request beside a held wait is answered while the wait is still blocking', async (t) => {
-  const { server } = await hostedServer(t);
+  const { server, folder } = await hostedServer(t);
   const waitMs = 2_500;
   server.send(call(3, 'wait_for_change', { paths: ['a.txt'], timeout_ms: waitMs }));
 
@@ -394,28 +381,19 @@ test('a request beside a held wait is answered while the wait is still blocking'
     `the status arrived at ${answeredIn} ms, which is behind the ${waitMs} ms wait: ${server.report()}`,
   );
 
-  const held = await server.nextResult(3, 'the held wait returning at its deadline', waitMs + 2_000);
-  assert.match(textOf(held), new RegExp(`^no change within ${waitMs} ms`), textOf(held));
-  await server.close();
-});
 
-test('a document change beside a held wait is applied, not queued behind it', async (t) => {
-  const { server, folder } = await hostedServer(t);
-  const waitMs = 2_500;
-  server.send(call(3, 'wait_for_change', { paths: ['a.txt'], timeout_ms: waitMs }));
-
-  server.send(call(4, 'edit_file', { path: 'a.txt', old_string: 'one', new_string: 'ONE' }));
-  const edit = (await server.nextResult(4, 'the edit answered while a wait is held', 1_000)) as {
+  server.send(call(5, 'edit_file', { path: 'a.txt', old_string: 'one', new_string: 'ONE' }));
+  const edit = (await server.nextResult(5, 'the edit answered while a wait is held', 1_000)) as {
     readonly isError?: unknown;
   };
   assert.equal(edit.isError, undefined, JSON.stringify(edit));
   assert.match(textOf(edit), /1 replacement/, textOf(edit));
   assert.equal(await readFile(join(folder, 'a.txt'), 'utf8'), 'ONE\n');
-
   const held = await server.nextResult(3, 'the held wait returning at its deadline', waitMs + 2_000);
   assert.match(textOf(held), new RegExp(`^no change within ${waitMs} ms`), textOf(held));
   await server.close();
 });
+
 
 test('two waits in flight at once, with a notification beside them, leave stdout whole', async (t) => {
   const server = StdioServer.startCommand(process.execPath, ['--import', LIVE_ENGINE, ENTRY], {

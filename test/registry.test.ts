@@ -171,28 +171,14 @@ test('an argument named after Object.prototype is unknown, not declared', async 
   );
 });
 
-test('a handler that throws is a fault, and a handler that decides is a result', async () => {
-  const throwing = registryWith(() => {
-    throw new Error('the socket went away');
-  });
-  assert.deepEqual(await throwing.call('open_session', { session: { port: 1 } }), {
-    kind: 'failed',
-    reason: 'the socket went away',
-  });
-
-  const deciding = registryWith(() => ({
-    content: [{ type: 'text', text: 'no server is listening on that port' }],
-    isError: true,
-  }));
-  const outcome = await deciding.call('open_session', { session: { port: 1 } });
-  assert.equal(outcome.kind, 'called');
-  assert.equal(outcome.kind === 'called' ? outcome.result.isError : undefined, true);
-});
 
 test('the server answers with the protocol error that fits, and keeps a tool failure in band', async () => {
   const registry = registryWith((args) => {
     if ((args['session'] as { port: number }).port === 13) {
       throw new Error('unexpected');
+    }
+    if ((args['session'] as { port: number }).port === 14) {
+      return { content: [{ type: 'text', text: 'no server is listening on that port' }], isError: true };
     }
     return { content: [{ type: 'text', text: 'opened' }] };
   });
@@ -250,6 +236,17 @@ test('the server answers with the protocol error that fits, and keeps a tool fai
     `the reason belongs in the log: ${logs.join('\n')}`,
   );
 
+
+  const deciding = await server.answer({
+    jsonrpc: '2.0',
+    id: 6,
+    method: 'tools/call',
+    params: { name: 'open_session', arguments: { session: { port: 14 } } },
+  });
+  assert.deepEqual(resultOf(deciding), {
+    content: [{ type: 'text', text: 'no server is listening on that port' }],
+    isError: true,
+  });
   const listed = await server.answer({ jsonrpc: '2.0', id: 5, method: 'tools/list' });
   const tools = resultOf(listed)['tools'] as readonly Record<string, unknown>[];
   assert.equal(tools.length, 1);
