@@ -1,8 +1,7 @@
 # What the link check covers, and what it cannot fetch.
 #
-# The scope is the reader-facing front matter: `README.md` today, and `docs/`
-# from the day the first page lands there. It is those deliberately, not every
-# Markdown file this repository holds — `vendor/` is a copy of another
+# The scope is the reader-facing front matter: `README.md` and `docs/`. It is those
+# deliberately, not every Markdown file this repository holds — `vendor/` is a copy of another
 # repository's tree, so a link that only exists there belongs to the repository
 # that writes it.
 # `scripts/ci-local.sh links` and the `checks` job of `.github/workflows/ci.yml`

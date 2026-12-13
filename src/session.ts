@@ -41,6 +41,8 @@ import { MAX_HUNK_LINES, positionIndex, renderHunk } from './changes.ts';
 import type { Position } from './changes.ts';
 import { enumerateGrant, readGrantedFile, writeGrantedFile } from './grant.ts';
 import type { GrantCut } from './grant.ts';
+import { startHostRelay } from './host-relay.ts';
+import type { HostRelay } from './host-relay.ts';
 import { pageLink } from './invite.ts';
 
 /**
@@ -144,6 +146,12 @@ export const realEngines: EngineFactory = {
     PeerEngine.join({ invite: options.invite, displayName: options.displayName }),
 };
 
+/**
+ * How a host that names no server address gets one: the relay this process runs for the room. The
+ * session stops it when it ends, so a room cannot outlive the session that minted it.
+ */
+export type RelayStarter = () => Promise<HostRelay>;
+
 /** Which half of a session this process holds: the room's host, or a seat somebody invited. */
 export type Mode = 'host' | 'guest';
 
@@ -238,8 +246,11 @@ export interface JoinedSession {
 export interface HostOptions {
   /** The folder to share. Everything under it is enumerated by the grant's own walk. */
   readonly root: string;
-  /** The server's address, as a person spells it: `ws://`, `wss://`, `http://` or `https://`. */
-  readonly serverUrl: string;
+  /**
+   * The server's address, as a person spells it: `ws://`, `wss://`, `http://` or `https://`.
+   * Left out, this process runs the relay the room lives on and the invite names its address.
+   */
+  readonly serverUrl?: string;
   readonly displayName: string;
   /**
    * Whether this seat publishes a cursor for the path each read, edit and write touches. Off
@@ -349,6 +360,8 @@ export type ActivityListener = (activity: Activity) => void;
 export interface SessionOptions {
   /** The engine factory. Defaults to `realEngines`; a test hands in a stub. */
   readonly engines?: EngineFactory;
+  /** How a host with no server address gets one. Defaults to `startHostRelay`; a test hands in a stub. */
+  readonly startRelay?: RelayStarter;
   /**
    * How long a read or an edit waits for a document once this seat can ask the room for one. A
    * connection whose key no state commits yet publishes nothing, so it is waited for first and
@@ -412,12 +425,18 @@ function chain<T>(map: Map<string, Promise<void>>, path: string, work: () => Pro
  */
 export class Session {
   private readonly engines: EngineFactory;
+  private readonly startRelay: RelayStarter;
   private readonly documentWaitMs: number;
   private readonly grantWaitMs: number;
   private readonly problemLimit: number;
   /** How often a published cursor is renewed; the room's own window when the caller names none. */
   private readonly cursorRenewMs: number | undefined;
   private readonly notify: ActivityListener | undefined;
+  /**
+   * The relay this process runs for its own room, when it hosted without a server address. It
+   * belongs to the session: leaving is what ends both.
+   */
+  private relay: HostRelay | undefined;
   private readonly listing = new Listing();
   private readonly problems: SessionProblem[] = [];
   /** The seed in flight per path, so a second ask for one joins it rather than reading again. */
@@ -481,6 +500,7 @@ export class Session {
 
   constructor(options: SessionOptions = {}) {
     this.engines = options.engines ?? realEngines;
+    this.startRelay = options.startRelay ?? startHostRelay;
     this.documentWaitMs = options.documentWaitMs ?? 5_000;
     this.grantWaitMs = options.grantWaitMs ?? 250;
     this.problemLimit = options.problemLimit ?? 20;
@@ -504,6 +524,10 @@ export class Session {
    * this process cannot reach is the caller's own address, and it belongs in an answer the caller
    * can read rather than in a fault of this server. The address is taken out of both refusals,
    * because a caller may have spelled it as an invite and a refusal is prose that can be logged.
+   *
+   * A host that names no address gets one from {@link RelayStarter}: this process runs the room's
+   * relay, the invite names the address it advertises, and leaving the session stops it — a room
+   * cannot outlive the session that minted it.
    */
   async host(options: HostOptions): Promise<HostedSession> {
     return await this.mutating(() => this.openHost(options));
@@ -511,17 +535,27 @@ export class Session {
 
   private async openHost(options: HostOptions): Promise<HostedSession> {
     this.assertFree('host');
-    const address = options.serverUrl.trim();
+    const given = options.serverUrl?.trim();
+    const root = resolve(options.root);
+    const walked = await enumerateGrant(root);
+    this.listing.replace(walked.paths);
+    let relay: HostRelay | undefined;
+    if (given === undefined || given === '') {
+      try {
+        relay = await this.startRelay();
+      } catch (error: unknown) {
+        throw new SessionRefused('host-failed', sentence(error));
+      }
+    }
+    const address = relay?.baseUrl ?? given ?? '';
     const base = sessionBase(address);
     if (base === undefined) {
+      await relay?.stop();
       throw new SessionRefused(
         'not-a-server',
         masked(address, `not a session address: ${address}`, '[address]'),
       );
     }
-    const root = resolve(options.root);
-    const walked = await enumerateGrant(root);
-    this.listing.replace(walked.paths);
     let engine: SessionEngine;
     try {
       engine = await this.engines.host({
@@ -530,6 +564,7 @@ export class Session {
         listing: this.listing,
       });
     } catch (error: unknown) {
+      await relay?.stop();
       throw new SessionRefused(
         'host-failed',
         masked(address, sentence(error), '[address]'),
@@ -543,6 +578,7 @@ export class Session {
       options.publishCursor === true,
       options.notifyChanges === true,
     );
+    this.relay = relay;
     const invite = engine.inviteUrl();
     if (invite === undefined) {
       await this.end();
@@ -627,6 +663,8 @@ export class Session {
   private async end(): Promise<void> {
     const engine = this.requireLive('leaving');
     const mode = this.mode;
+    const relay = this.relay;
+    this.relay = undefined;
     this.stopCursorRenewal();
     const published = this.cursor !== undefined;
     this.cursor = undefined;
@@ -660,7 +698,11 @@ export class Session {
         await engine.closeRoom();
       }
     } finally {
-      await engine.disconnect();
+      try {
+        await engine.disconnect();
+      } finally {
+        await relay?.stop();
+      }
     }
   }
 

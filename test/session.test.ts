@@ -74,6 +74,50 @@ test('hosting hands the folder to the engine, reports the room and answers with 
   }
 });
 
+test('a relay that will not start refuses the host before any engine is handed the folder', async () => {
+  const factory = new StubFactory();
+  const session = new Session({
+    engines: factory,
+    startRelay: async () => {
+      throw new Error('no port was free');
+    },
+  });
+  await assert.rejects(
+    session.host({ root: '.', displayName: 'agent' }),
+    refused('host-failed'),
+  );
+  assert.equal(factory.hosted.length, 0);
+  assert.equal(session.hasSession(), false);
+});
+
+test('a host the engine will not open stops the relay it started', async () => {
+  const root = await scratch('host-relay-refused');
+  try {
+    await put(root, 'a.txt', 'one\n');
+    const factory = new StubFactory();
+    factory.hostError = new Error('the socket did not open');
+    let stopped = false;
+    const session = new Session({
+      engines: factory,
+      startRelay: async () => ({
+        baseUrl: 'ws://relay.example',
+        stop: async () => {
+          stopped = true;
+        },
+      }),
+    });
+    await assert.rejects(
+      session.host({ root, displayName: 'agent' }),
+      refused('host-failed'),
+    );
+    assert.equal(stopped, true);
+    assert.equal(session.hasSession(), false);
+  } finally {
+    await remove(root);
+  }
+});
+
+
 test('a server address the engine cannot dial is refused before anything is opened', async () => {
   const session = new Session({ engines: new StubFactory() });
   await assert.rejects(

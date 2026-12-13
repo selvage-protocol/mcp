@@ -16,7 +16,7 @@ You need:
 
 - Node 22.18 or newer on `PATH`. The sync engine runs at every end of a session, so an agent that
   edits a room runs the same code an editor does.
-- A `selvaged` to connect to. Start one and note the address it prints.
+- For hosting, only the MCP server and a reachable address for guests. The relay runs in the host process; [use Tailscale](docs/host-run-relay.md) to reach guests without a port forward. For joining, the invite link from a host is enough.
 
 It is a stdio server — one JSON-RPC message per line — and its diagnostics go to stderr. There are
 two ways to start it, and they start the same program. An agent should have it configured in its
