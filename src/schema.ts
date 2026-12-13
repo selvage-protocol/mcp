@@ -1,37 +1,22 @@
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'] as const;
+
+export type JsonSchemaType = (typeof TYPES)[number];
+
 export interface JsonSchema {
-  readonly $schema?: string;
-  readonly title?: string;
-  readonly description?: string;
+  readonly $schema?: string; readonly title?: string; readonly description?: string;
   readonly type?: JsonSchemaType | readonly JsonSchemaType[];
-  readonly properties?: Readonly<Record<string, JsonSchema>>;
-  readonly required?: readonly string[];
-  readonly additionalProperties?: boolean | JsonSchema;
-  readonly items?: JsonSchema;
+  readonly properties?: Readonly<Record<string, JsonSchema>>; readonly required?: readonly string[];
+  readonly additionalProperties?: boolean | JsonSchema; readonly items?: JsonSchema;
   readonly enum?: readonly unknown[];
 }
 
-const TYPES = [
-  'object',
-  'array',
-  'string',
-  'number',
-  'integer',
-  'boolean',
-  'null',
-] as const;
-
-type JsonSchemaType = (typeof TYPES)[number];
-
 const KEYWORDS = [
-  '$schema',
-  'title',
-  'description',
-  'type',
-  'properties',
-  'required',
-  'additionalProperties',
-  'items',
-  'enum',
+  '$schema', 'title', 'description', 'type', 'properties', 'required', 'additionalProperties', 'items', 'enum',
 ] as const satisfies readonly (keyof JsonSchema)[];
 
 export class SchemaError extends Error {
@@ -41,19 +26,9 @@ export class SchemaError extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isType(value: unknown): value is JsonSchemaType {
-  return typeof value === 'string' && (TYPES as readonly string[]).includes(value);
-}
-
 function typesOf(schema: JsonSchema): readonly JsonSchemaType[] {
   const type = schema.type;
-  if (type === undefined) {
-    return [];
-  }
+  if (type === undefined) return [];
   return typeof type === 'string' ? [type] : type;
 }
 
@@ -68,29 +43,24 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
     }
   }
   const type = schema['type'];
+  const types = typesOf(schema as JsonSchema);
   if (type !== undefined) {
-    const listed = Array.isArray(type) ? type : [type];
-    if (listed.length === 0) {
+    if (types.length === 0) {
       throw new SchemaError(`${where} has an empty "type"`);
     }
-    for (const one of listed) {
-      if (!isType(one)) {
+    for (const one of types) {
+      if (!(TYPES as readonly string[]).includes(one)) {
         throw new SchemaError(`${where} has a "type" that is not a JSON Schema type: ${JSON.stringify(one)}`);
       }
     }
   }
-  const types = typesOf(schema as JsonSchema);
-
   const properties = schema['properties'];
   const required = schema['required'];
   const additional = schema['additionalProperties'];
   const items = schema['items'];
   const names = schema['enum'];
-
-  if (properties !== undefined || required !== undefined || additional !== undefined) {
-    if (!types.includes('object')) {
-      throw new SchemaError(`${where} has object keywords but no "type": "object"`);
-    }
+  if ( (properties !== undefined || required !== undefined || additional !== undefined) && !types.includes('object') ) {
+    throw new SchemaError(`${where} has object keywords but no "type": "object"`);
   }
   if (items !== undefined && !types.includes('array')) {
     throw new SchemaError(`${where} has "items" but no "type": "array"`);
@@ -103,10 +73,8 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
       checkSchema(sub, join(at, name));
     }
   }
-  if (required !== undefined) {
-    if (!Array.isArray(required) || required.some((name) => typeof name !== 'string')) {
-      throw new SchemaError(`${where} has a "required" that is not an array of names`);
-    }
+  if (required !== undefined && (!Array.isArray(required) || required.some((name) => typeof name !== 'string'))) {
+    throw new SchemaError(`${where} has a "required" that is not an array of names`);
   }
   if (additional !== undefined && typeof additional !== 'boolean') {
     checkSchema(additional, `${where}.additionalProperties`);
@@ -121,65 +89,34 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
 
 export function checkInputSchema(schema: unknown): asserts schema is JsonSchema {
   checkSchema(schema, '');
-  if (!typesOf(schema).includes('object')) {
-    throw new SchemaError('an inputSchema root must be "type": "object"');
-  }
+  if (!typesOf(schema).includes('object')) throw new SchemaError('an inputSchema root must be "type": "object"');
 }
+
+const TYPE_CHECKS: Record<JsonSchemaType, (value: unknown) => boolean> = {
+  object: isRecord, array: Array.isArray,
+  string: (value) => typeof value === 'string', number: (value) => typeof value === 'number',
+  integer: (value) => typeof value === 'number' && Number.isInteger(value),
+  boolean: (value) => typeof value === 'boolean', null: (value) => value === null, };
+
+const TYPE_NAMES: Record<string, string> = {
+  object: 'an object', string: 'a string', boolean: 'a boolean', };
 
 function describe(value: unknown): string {
-  if (value === null) {
-    return 'null';
-  }
-  if (Array.isArray(value)) {
-    return 'an array';
-  }
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? 'an integer' : 'a number';
-  }
-  switch (typeof value) {
-    case 'object':
-      return 'an object';
-    case 'string':
-      return 'a string';
-    case 'boolean':
-      return 'a boolean';
-    default:
-      return typeof value;
-  }
-}
-
-function matchesType(value: unknown, type: JsonSchemaType): boolean {
-  switch (type) {
-    case 'object':
-      return isRecord(value);
-    case 'array':
-      return Array.isArray(value);
-    case 'string':
-      return typeof value === 'string';
-    case 'boolean':
-      return typeof value === 'boolean';
-    case 'integer':
-      return typeof value === 'number' && Number.isInteger(value);
-    case 'number':
-      return typeof value === 'number';
-    case 'null':
-      return value === null;
-  }
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'an array';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'an integer' : 'a number';
+  return TYPE_NAMES[typeof value] ?? typeof value;
 }
 
 function sameValue(left: unknown, right: unknown): boolean {
-  if (left === right) {
-    return true;
-  }
+  if (left === right) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
     return left.length === right.length && left.every((item, index) => sameValue(item, right[index]));
   }
   if (isRecord(left) && isRecord(right)) {
     const names = Object.keys(left);
-    return (
-      names.length === Object.keys(right).length &&
-      names.every((name) => Object.hasOwn(right, name) && sameValue(left[name], right[name]))
-    );
+    return (names.length === Object.keys(right).length &&
+      names.every((name) => Object.hasOwn(right, name) && sameValue(left[name], right[name])) );
   }
   return false;
 }
@@ -194,25 +131,17 @@ export function validate(value: unknown, schema: JsonSchema, at = ''): string[] 
   return problems;
 }
 
-function validateInto(
-  value: unknown,
-  schema: JsonSchema,
-  at: string,
-  problems: string[],
-): void {
+function validateInto(value: unknown, schema: JsonSchema, at: string, problems: string[]): void {
   const where = at === '' ? 'arguments' : at;
-
   if (schema.enum !== undefined && !schema.enum.some((member) => sameValue(member, value))) {
     problems.push(`${where}: ${JSON.stringify(value)} is not one of ${JSON.stringify(schema.enum)}`);
     return;
   }
-
   const types = typesOf(schema);
-  if (types.length > 0 && !types.some((type) => matchesType(value, type))) {
+  if (types.length > 0 && !types.some((type) => TYPE_CHECKS[type](value))) {
     problems.push(`${where}: expected ${types.join(' or ')}, got ${describe(value)}`);
     return;
   }
-
   if (isRecord(value) && types.includes('object')) {
     const properties = schema.properties ?? {};
     for (const name of schema.required ?? []) {
@@ -220,6 +149,7 @@ function validateInto(
         problems.push(`${join(at, name)}: required property is missing`);
       }
     }
+
     for (const [name, item] of Object.entries(value)) {
       const sub = Object.hasOwn(properties, name) ? properties[name] : undefined;
       if (sub !== undefined) {
@@ -234,7 +164,6 @@ function validateInto(
       }
     }
   }
-
   if (Array.isArray(value) && types.includes('array') && schema.items !== undefined) {
     value.forEach((item, index) => {
       validateInto(item, schema.items as JsonSchema, join(at, String(index)), problems);

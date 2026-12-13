@@ -8,60 +8,34 @@ import { WebSocketServer } from 'ws';
 import type { RawData, WebSocket } from 'ws';
 
 import {
-  CLIENT_CAPABILITIES,
-  DEFAULT_KEEPALIVE,
-  MAX_DISPLAY_NAME_UNITS,
-  WIRE_VERSION,
-  code,
-  event,
-} from '../vendor/engine/index.ts';
+  CLIENT_CAPABILITIES, DEFAULT_KEEPALIVE, MAX_DISPLAY_NAME_UNITS, WIRE_VERSION,
+  code, event, } from '../vendor/engine/index.ts';
+
 import { ENDPOINT_PATH, close } from '../vendor/engine/envelope.ts';
 
 const MAX_PEERS_PER_ROOM = 128;
-
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
-
 const HELLO_TIMEOUT_MS = 10_000;
-
 const MAX_QUEUE_BYTES = 32 * 1024 * 1024;
-
 const MISSED_PINGS = 2;
-
 const ROOM_GRACE_MS = 30_000;
-
 const TAILSCALE_TIMEOUT_MS = 1_000;
 
-interface RelayPeer {
-  peer_id: string;
-  display_name: string;
-  awareness_client_id?: number;
-}
+interface RelayPeer { peer_id: string; display_name: string; awareness_client_id?: number; }
 
 interface Client {
-  readonly id: string;
-  readonly socket: WebSocket;
-  peer: RelayPeer;
-  roomId?: string;
-  seated: boolean;
-  alive: boolean;
-  missed: number;
-  helloTimer?: ReturnType<typeof setTimeout>;
+  readonly id: string; readonly socket: WebSocket; peer: RelayPeer; roomId?: string; seated: boolean;
+  alive: boolean; missed: number; helloTimer?: ReturnType<typeof setTimeout>;
 }
 
-interface Room {
-  readonly id: string;
-  readonly token: string;
-  readonly peers: Set<string>;
-  reap?: ReturnType<typeof setTimeout>;
-}
+interface Room { readonly id: string; readonly token: string; readonly peers: Set<string>; reap?: ReturnType<typeof setTimeout>; }
 
-export interface HostRelayOptions {
-  advertiseHost?: string;
-  port?: number;
-}
+export interface HostRelayOptions { advertiseHost?: string; port?: number; }
 
 export interface HostRelay {
+
   readonly baseUrl: string;
+
   stop(): Promise<void>;
 }
 
@@ -70,12 +44,9 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
   const rooms = new Map<string, Room>();
 
   const meta = JSON.stringify({
-    server: 'selvage-mcp host relay',
-    wire_versions: [WIRE_VERSION],
-    capabilities: [...CLIENT_CAPABILITIES],
-    keepalive: { ...DEFAULT_KEEPALIVE, room_grace_ms: ROOM_GRACE_MS },
-    roles: ['host', 'guest'],
-  });
+    server: 'selvage-mcp host relay', wire_versions: [WIRE_VERSION],
+    capabilities: [...CLIENT_CAPABILITIES], keepalive: { ...DEFAULT_KEEPALIVE, room_grace_ms: ROOM_GRACE_MS },
+    roles: ['host', 'guest'], });
   const http = createServer((incoming: IncomingMessage, response: ServerResponse) => {
     if (incoming.url?.split('?')[0] !== '/meta') {
       response.writeHead(404).end();
@@ -84,13 +55,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     response.writeHead(200, { 'content-type': 'application/json' }).end(meta);
   });
   const sockets = new WebSocketServer({
-    server: http,
-    maxPayload: MAX_FRAME_BYTES,
-    verifyClient: (info, done) => {
+    server: http, maxPayload: MAX_FRAME_BYTES, verifyClient: (info, done) => {
       const path = (info.req.url ?? '').split('?')[0];
       done(path === ENDPOINT_PATH, 404, 'Not Found');
-    },
-  });
+    }, });
 
   const overQueue = (client: Client, bytes: number): boolean => {
     if (client.socket.bufferedAmount + bytes > MAX_QUEUE_BYTES) {
@@ -101,9 +69,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
   };
 
   const transmit = (client: Client, payload: string): void => {
-    if (!overQueue(client, Buffer.byteLength(payload, 'utf8'))) {
-      client.socket.send(payload);
-    }
+    if (!overQueue(client, Buffer.byteLength(payload, 'utf8'))) client.socket.send(payload);
   };
 
   const send = (client: Client, name: string, params: unknown): void => {
@@ -119,44 +85,34 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     client.socket.close(closeCode(codeName), message);
   };
 
-  const respond = (
-    client: Client,
-    id: number,
-    result: unknown,
-    error?: { code: string; message: string },
-  ): void => {
+  const fail = (client: Client, id: number, codeName: string, message: string): void => {
+    respond(client, id, undefined, { code: codeName, message });
+  };
+
+  const respond = (client: Client, id: number, result: unknown, error?: { code: string; message: string }): void => {
     const body = error === undefined ? { result: result ?? {} } : { error };
     transmit(client, JSON.stringify({ v: WIRE_VERSION, id, ...body }));
   };
 
-  const broadcast = (room: Room, name: string, params: unknown, except?: string): void => {
-    const payload = JSON.stringify({ v: WIRE_VERSION, event: name, params });
+  const eachPeer = (room: Room, except: string | undefined, fn: (client: Client) => void): void => {
     for (const peerId of room.peers) {
-      if (peerId === except) {
-        continue;
-      }
+      if (peerId === except) continue;
       const client = clients.get(peerId);
-      if (client !== undefined) {
-        transmit(client, payload);
-      }
+      if (client !== undefined) fn(client);
     }
   };
 
-  const sessionParams = (
-    room: Room,
-    client: Client,
-    extra: { token?: string },
-  ): Record<string, unknown> => ({
-    room_id: room.id,
-    ...(extra.token === undefined ? {} : { token: extra.token }),
-    self: client.peer,
-    peers: [...room.peers]
-      .filter((peerId) => peerId !== client.id)
-      .map((peerId) => clients.get(peerId)?.peer)
-      .filter((peer): peer is RelayPeer => peer !== undefined),
-    capabilities: [...CLIENT_CAPABILITIES],
-    keepalive: { ...DEFAULT_KEEPALIVE },
-  });
+  const broadcast = (room: Room, name: string, params: unknown, except?: string): void => {
+    const payload = JSON.stringify({ v: WIRE_VERSION, event: name, params });
+    eachPeer(room, except, (client) => transmit(client, payload));
+  };
+
+  const sessionParams = (room: Room, client: Client, extra: { token?: string }): Record<string, unknown> => ({
+    room_id: room.id, ...(extra.token === undefined ? {} : { token: extra.token }),
+    self: client.peer, peers: [...room.peers]
+      .filter((peerId) => peerId !== client.id) .map((peerId) => clients.get(peerId)?.peer)
+      .filter((peer): peer is RelayPeer => peer !== undefined), capabilities: [...CLIENT_CAPABILITIES],
+    keepalive: { ...DEFAULT_KEEPALIVE }, });
 
   const armGrace = (room: Room): void => {
     room.reap = setTimeout(() => {
@@ -165,57 +121,55 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }, ROOM_GRACE_MS);
   };
 
-  const roomOf = (client: Client): Room | undefined =>
-    client.roomId === undefined ? undefined : rooms.get(client.roomId);
-
-  const depart = (client: Client): void => {
+  const clearHelloTimer = (client: Client): void => {
     if (client.helloTimer !== undefined) {
       clearTimeout(client.helloTimer);
       client.helloTimer = undefined;
     }
-    if (!clients.delete(client.id)) {
-      return;
-    }
+  };
+
+  const roomOf = (client: Client): Room | undefined =>
+    client.roomId === undefined ? undefined : rooms.get(client.roomId);
+
+  const depart = (client: Client): void => {
+    clearHelloTimer(client);
+    if (!clients.delete(client.id)) return;
     const room = roomOf(client);
-    if (room === undefined) {
-      return;
-    }
+    if (room === undefined) return;
     room.peers.delete(client.id);
     broadcast(room, event.peerLeft, { peer_id: client.id });
-    if (room.peers.size === 0) {
-      armGrace(room);
-    }
+    if (room.peers.size === 0) armGrace(room);
   };
 
   const validDisplayName = (value: unknown): string | undefined => {
-    if (typeof value !== 'string' || /\p{Cc}/u.test(value)) {
-      return undefined;
-    }
+    if (typeof value !== 'string' || /\p{Cc}/u.test(value)) return undefined;
     const trimmed = value.trim();
-    if (trimmed === '' || trimmed.length > MAX_DISPLAY_NAME_UNITS) {
-      return undefined;
-    }
+    if (trimmed === '' || trimmed.length > MAX_DISPLAY_NAME_UNITS) return undefined;
     return trimmed;
   };
 
+  const BAD_NAME_MESSAGE = 'a display_name is blank, over the bound, or carries control characters';
+
   const parseEnvelope = (text: string): Record<string, unknown> | undefined => {
+    let parsed: unknown;
     try {
-      const parsed: unknown = JSON.parse(text);
-      return isRecord(parsed) ? parsed : undefined;
+      parsed = JSON.parse(text);
     } catch {
       return undefined;
     }
+    return isRecord(parsed) ? parsed : undefined;
   };
 
   const paramsOf = (message: Record<string, unknown>): Record<string, unknown> =>
     isRecord(message.params) ? message.params : {};
 
-  const hello = (
-    client: Client,
-    text: string,
-    room: string | undefined,
-    token: string | undefined,
-  ): void => {
+  const seat = (client: Client, room: Room, peer: RelayPeer): void => {
+    client.peer = peer;
+    client.roomId = room.id;
+    client.seated = true;
+  };
+
+  const hello = (client: Client, text: string, room: string | undefined, token: string | undefined): void => {
     const message = parseEnvelope(text);
     if (message === undefined) {
       refuse(client, code.badMessage, 'not a session envelope');
@@ -228,33 +182,22 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     const params = paramsOf(message);
     const displayName = validDisplayName(params['display_name']);
     if (displayName === undefined) {
-      refuse(
-        client,
-        code.badParams,
-        'a display_name is blank, over the bound, or carries control characters',
-      );
+      refuse(client, code.badParams, BAD_NAME_MESSAGE);
       return;
     }
-    const awareness =
-      typeof params['awareness_client_id'] === 'number'
+    const awareness = typeof params['awareness_client_id'] === 'number'
         ? Math.trunc(params['awareness_client_id'])
         : undefined;
     const peer: RelayPeer = {
-      peer_id: client.id,
-      display_name: displayName,
-      ...(awareness === undefined ? {} : { awareness_client_id: awareness }),
-    };
+      peer_id: client.id, display_name: displayName,
+      ...(awareness === undefined ? {} : { awareness_client_id: awareness }), };
 
     if (room === undefined) {
+
       const minted: Room = {
-        id: `r-${hex(6)}`,
-        token: hex(16),
-        peers: new Set([client.id]),
-      };
+        id: `r-${hex(6)}`, token: hex(16), peers: new Set([client.id]), };
       rooms.set(minted.id, minted);
-      client.peer = peer;
-      client.roomId = minted.id;
-      client.seated = true;
+      seat(client, minted, peer);
       send(client, event.roomCreated, sessionParams(minted, client, { token: minted.token }));
       return;
     }
@@ -272,14 +215,13 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       refuse(client, 'x.room_full', `the room seats ${String(MAX_PEERS_PER_ROOM)} peers`);
       return;
     }
+
     if (existing.reap !== undefined) {
       clearTimeout(existing.reap);
       existing.reap = undefined;
     }
     existing.peers.add(client.id);
-    client.peer = peer;
-    client.roomId = existing.id;
-    client.seated = true;
+    seat(client, existing, peer);
     send(client, event.roomJoined, sessionParams(existing, client, {}));
     broadcast(existing, event.peerJoined, { peer }, client.id);
   };
@@ -297,55 +239,40 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     }
     const room = roomOf(client);
     if (message.method === 'session.hello') {
-      respond(client, id, undefined, {
-        code: code.alreadySeated,
-        message: 'this connection already completed the handshake',
-      });
+      fail(client, id, code.alreadySeated, 'this connection already completed the handshake');
       return;
     }
     if (message.method === 'session.rename') {
       const params = paramsOf(message);
       const displayName = validDisplayName(params['display_name']);
+
       if (displayName === undefined) {
-        respond(client, id, undefined, {
-          code: code.badParams,
-          message: 'the display_name is blank, over the bound, or carries control characters',
-        });
+        fail(client, id, code.badParams, BAD_NAME_MESSAGE);
         return;
       }
       if (room === undefined) {
-        respond(client, id, undefined, { code: code.roomGone, message: 'the room is gone' });
+        fail(client, id, code.roomGone, 'the room is gone');
         return;
       }
       client.peer = { ...client.peer, display_name: displayName };
       respond(client, id, {});
+
       broadcast(room, event.peerRenamed, {
-        peer_id: client.id,
-        display_name: displayName,
-      });
+        peer_id: client.id, display_name: displayName, });
       return;
     }
-    respond(client, id, undefined, {
-      code: code.unknownMethod,
-      message: `no such method: ${String(message.method)}`,
-    });
+    fail(client, id, code.unknownMethod, `no such method: ${String(message.method)}`);
   };
 
   const relay = (from: Client, data: RawData): void => {
     const room = roomOf(from);
-    if (room === undefined) {
-      return;
-    }
+    if (room === undefined) return;
     const bytes = frameByteLength(data);
-    for (const peerId of room.peers) {
-      if (peerId === from.id) {
-        continue;
-      }
-      const peer = clients.get(peerId);
-      if (peer !== undefined && !overQueue(peer, bytes)) {
+    eachPeer(room, from.id, (peer) => {
+      if (!overQueue(peer, bytes)) {
         peer.socket.send(data, { binary: true });
       }
-    }
+    });
   };
 
   sockets.on('connection', (socket: WebSocket, upgrade: IncomingMessage) => {
@@ -354,18 +281,10 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     const token = query.get('token') ?? undefined;
     const id = `p-${hex(8)}`;
     const client: Client = {
-      id,
-      socket,
-      peer: { peer_id: id, display_name: '' },
-      seated: false,
-      alive: true,
-      missed: 0,
-    };
+      id, socket, peer: { peer_id: id, display_name: '' }, seated: false, alive: true, missed: 0, };
     clients.set(id, client);
     client.helloTimer = setTimeout(() => {
-      if (!client.seated) {
-        refuse(client, code.helloRequired, 'session.hello was not sent in time');
-      }
+      if (!client.seated) refuse(client, code.helloRequired, 'session.hello was not sent in time');
     }, HELLO_TIMEOUT_MS);
     client.helloTimer.unref();
 
@@ -406,6 +325,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       bound(address.port);
     });
   });
+
   const keepalive = setInterval(() => {
     for (const client of clients.values()) {
       if (!client.alive) {
@@ -427,56 +347,35 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
   return {
     baseUrl: `ws://${host}:${String(port)}`,
     async stop(): Promise<void> {
-      if (stopped) {
-        return;
-      }
+      if (stopped) return;
       stopped = true;
       clearInterval(keepalive);
-      for (const room of rooms.values()) {
-        if (room.reap !== undefined) {
-          clearTimeout(room.reap);
-        }
-      }
+      for (const room of rooms.values()) if (room.reap !== undefined) clearTimeout(room.reap);
       rooms.clear();
       for (const client of clients.values()) {
-        if (client.helloTimer !== undefined) {
-          clearTimeout(client.helloTimer);
-          client.helloTimer = undefined;
-        }
+        clearHelloTimer(client);
         client.socket.terminate();
       }
       clients.clear();
-      await new Promise<void>((closed) => {
-        sockets.close(() => {
-          closed();
+      for (const server of [sockets, http]) {
+        await new Promise<void>((closed) => {
+          server.close(() => {
+            closed();
+          });
         });
-      });
-      await new Promise<void>((closed) => {
-        http.close(() => {
-          closed();
-        });
-      });
-    },
-  };
+      }
+    }, };
 }
 
+const CLOSE_CODES: Record<string, number> = {
+  [code.roomUnknown]: close.roomUnknown, [code.tokenInvalid]: close.tokenInvalid, [code.roomGone]: close.roomGone, };
+
 function closeCode(codeName: string): number {
-  switch (codeName) {
-    case code.roomUnknown:
-      return close.roomUnknown;
-    case code.tokenInvalid:
-      return close.tokenInvalid;
-    case code.roomGone:
-      return close.roomGone;
-    default:
-      return close.protocolError;
-  }
+  return CLOSE_CODES[codeName] ?? close.protocolError;
 }
 
 function frameByteLength(data: RawData): number {
-  if (Array.isArray(data)) {
-    return data.reduce((sum, part) => sum + part.byteLength, 0);
-  }
+  if (Array.isArray(data)) return data.reduce((sum, part) => sum + part.byteLength, 0);
   return data.byteLength;
 }
 
@@ -492,14 +391,10 @@ const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
 async function advertisedHost(): Promise<string> {
   const tailscale = await tailscaleIpv4();
-  if (tailscale !== undefined) {
-    return tailscale;
-  }
+  if (tailscale !== undefined) return tailscale;
   for (const addresses of Object.values(networkInterfaces())) {
     for (const address of addresses ?? []) {
-      if (address.family === 'IPv4' && !address.internal && IPV4.test(address.address)) {
-        return address.address;
-      }
+      if (address.family === 'IPv4' && !address.internal && IPV4.test(address.address)) return address.address;
     }
   }
   return '127.0.0.1';
@@ -512,10 +407,7 @@ function tailscaleIpv4(): Promise<string | undefined> {
         done(undefined);
         return;
       }
-      const first = stdout
-        .split('\n')
-        .map((line) => line.trim())
-        .find((line) => line !== '');
+      const first = stdout .split('\n') .map((line) => line.trim()) .find((line) => line !== '');
       done(first !== undefined && IPV4.test(first) ? first : undefined);
     });
   });

@@ -2,16 +2,10 @@ import { diff } from '../vendor/bridge/index.ts';
 import { hasLoneSurrogate } from '../vendor/bridge/editing.ts';
 
 const HUNK_CONTEXT_LINES = 3;
-
 export const MAX_HUNK_LINES = 30;
-
 const MAX_HUNK_LINE_CHARS = 200;
 
-interface Hunk {
-  readonly lines: readonly string[];
-  readonly truncated: boolean;
-  readonly refusal?: string;
-}
+interface Hunk { readonly lines: readonly string[]; readonly truncated: boolean; readonly refusal?: string; }
 
 function lineStartsOf(text: string): number[] {
   const starts: number[] = [0];
@@ -54,13 +48,9 @@ function lineEnd(text: string, offset: number): number {
 }
 
 function blockLines(text: string): string[] {
-  if (text === '') {
-    return [];
-  }
+  if (text === '') return [];
   const parts = text.split('\n');
-  if (parts[parts.length - 1] === '') {
-    parts.pop();
-  }
+  if (parts[parts.length - 1] === '') parts.pop();
   return parts;
 }
 
@@ -73,10 +63,10 @@ export function renderHunk(before: string, after: string): Hunk {
     return { lines: [], truncated: false };
   }
   const starts = lineStartsOf(before);
+
   const atBoundary = change.start > 0 && before[change.start - 1] === '\n';
   const from = change.end > change.start || !atBoundary ? lineStart(before, change.start) : change.start;
-  const to =
-    change.end > change.start
+  const to = change.end > change.start
       ? lineEnd(before, change.end - 1)
       : atBoundary
         ? from
@@ -91,55 +81,33 @@ export function renderHunk(before: string, after: string): Hunk {
   const out: string[] = [];
   let cut = false;
   const clamp = (text: string): string => {
-    if (text.length <= MAX_HUNK_LINE_CHARS) {
-      return text;
-    }
+    if (text.length <= MAX_HUNK_LINE_CHARS) return text;
     cut = true;
     let end = MAX_HUNK_LINE_CHARS;
     const last = text.charCodeAt(end - 1);
-    if (last >= 0xd800 && last <= 0xdbff) {
-      end -= 1;
-    }
+    if (last >= 0xd800 && last <= 0xdbff) end -= 1;
     return `${text.slice(0, end)}…`;
   };
-  for (let at = contextFrom; at < firstChanged; at += 1) {
+  const pushContext = (at: number, shown: number): void => {
     const start = starts[at];
-    if (start === undefined || start === before.length) {
-      continue;
-    }
-    out.push(context(at + 1, clamp(lineText(before, starts, at))));
-  }
-  for (const [at, text] of removed.entries()) {
-    out.push(mark('-', firstChanged + 1 + at, clamp(text)));
-  }
-  for (const [at, text] of inserted.entries()) {
-    out.push(mark('+', firstChanged + 1 + at, clamp(text)));
-  }
-  for (let at = lastChanged + 1; at <= contextTo; at += 1) {
-    const start = starts[at];
-    if (start === undefined || start === before.length) {
-      continue;
-    }
-    out.push(context(at + 1 + delta, clamp(lineText(before, starts, at))));
-  }
+    if (start === undefined || start === before.length) return;
+    out.push(hunkLine(' ', shown, clamp(lineText(before, starts, at))));
+  };
+  for (let at = contextFrom; at < firstChanged; at += 1) pushContext(at, at + 1);
+  for (const [at, text] of removed.entries()) out.push(hunkLine('-', firstChanged + 1 + at, clamp(text)));
+  for (const [at, text] of inserted.entries()) out.push(hunkLine('+', firstChanged + 1 + at, clamp(text)));
+  for (let at = lastChanged + 1; at <= contextTo; at += 1) pushContext(at, at + 1 + delta);
   if (out.length <= MAX_HUNK_LINES) {
     return { lines: out, truncated: cut };
   }
   return { lines: out.slice(0, MAX_HUNK_LINES), truncated: true };
 }
 
-function mark(sign: '-' | '+', line: number, text: string): string {
+function hunkLine(sign: string, line: number, text: string): string {
   return `${sign} ${String(line).padStart(4)} ${text}`;
 }
 
-function context(line: number, text: string): string {
-  return `  ${String(line).padStart(4)} ${text}`;
-}
-
-export interface Position {
-  readonly line: number;
-  readonly column: number;
-}
+export interface Position { readonly line: number; readonly column: number; }
 
 export function positionIndex(text: string): (offset: number) => Position {
   const starts = lineStartsOf(text);

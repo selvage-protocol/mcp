@@ -2,12 +2,7 @@ import { resolve } from 'node:path';
 
 import { PeerEngine } from '../vendor/bridge/index.ts';
 import {
-  MAX_GRANT_FILE_BYTES,
-  applyChange,
-  diff,
-  isGrantedPath,
-  toCrdt,
-} from '../vendor/bridge/index.ts';
+  MAX_GRANT_FILE_BYTES, applyChange, diff, isGrantedPath, toCrdt, } from '../vendor/bridge/index.ts';
 import type { Engine, TextChange } from '../vendor/bridge/index.ts';
 import { hasLoneSurrogate } from '../vendor/bridge/editing.ts';
 import { sessionBase } from '../vendor/engine/index.ts';
@@ -21,23 +16,9 @@ import type { HostRelay } from './host-relay.ts';
 import { pageLink } from './invite.ts';
 
 export type SessionRefusal =
-  | 'busy'
-  | 'no-session'
-  | 'not-a-server'
-  | 'join-failed'
-  | 'host-failed'
-  | 'no-invite'
-  | 'not-granted'
-  | 'missing'
-  | 'not-a-file'
-  | 'too-large'
-  | 'binary'
-  | 'read-only'
-  | 'bad-change'
-  | 'room-error'
-  | 'write-failed'
-  | 'timed-out'
-  | 'no-document';
+  | 'busy' | 'no-session' | 'not-a-server' | 'join-failed' | 'host-failed' | 'no-invite' | 'not-granted'
+  | 'missing' | 'not-a-file' | 'too-large' | 'binary' | 'read-only' | 'bad-change' | 'room-error'
+  | 'write-failed' | 'timed-out' | 'no-document';
 
 export class SessionRefused extends Error {
   readonly code: SessionRefusal;
@@ -55,24 +36,22 @@ export interface SessionListing {
 }
 
 export interface SessionEngine extends Engine {
+
   inviteUrl(): string | undefined;
+
   appliedRole(): Role | undefined;
   disconnect(): Promise<void>;
+
   closeRoom(): Promise<boolean>;
   rename(displayName: string): Promise<void>;
+
+
   grantedPaths(): string[];
 }
 
-export interface HostEngineOptions {
-  readonly baseUrl: string;
-  readonly displayName: string;
-  readonly listing: SessionListing;
-}
+export interface HostEngineOptions { readonly baseUrl: string; readonly displayName: string; readonly listing: SessionListing; }
 
-export interface JoinEngineOptions {
-  readonly invite: string;
-  readonly displayName: string;
-}
+export interface JoinEngineOptions { readonly invite: string; readonly displayName: string; }
 
 export interface EngineFactory {
   host(options: HostEngineOptions): Promise<SessionEngine>;
@@ -80,134 +59,79 @@ export interface EngineFactory {
 }
 
 export const realEngines: EngineFactory = {
-  host: (options: HostEngineOptions) =>
-    PeerEngine.host({
-      baseUrl: options.baseUrl,
-      displayName: options.displayName,
-      listing: options.listing,
-    }),
+  host: (options: HostEngineOptions) => PeerEngine.host({
+      baseUrl: options.baseUrl, displayName: options.displayName, listing: options.listing, }),
   join: (options: JoinEngineOptions) =>
-    PeerEngine.join({ invite: options.invite, displayName: options.displayName }),
-};
+    PeerEngine.join({ invite: options.invite, displayName: options.displayName }), };
 
 export type RelayStarter = () => Promise<HostRelay>;
 
 export type Mode = 'host' | 'guest';
 
 export interface Participant {
-  readonly peerId: string;
-  readonly displayName: string;
-  readonly role: Role;
-  readonly aware: boolean;
-  readonly self: boolean;
-  readonly path?: string;
-  readonly cursor?: CursorPosition;
+  readonly peerId: string; readonly displayName: string; readonly role: Role; readonly aware: boolean;
+  readonly self: boolean; readonly path?: string; readonly cursor?: CursorPosition;
 }
 
-export interface CursorPosition {
-  readonly path: string;
-  readonly anchor: Position;
-  readonly head: Position;
-}
+export interface CursorPosition { readonly path: string; readonly anchor: Position; readonly head: Position; }
 
-export interface SessionProblem {
-  readonly path: string | undefined;
-  readonly cause: SessionRefusal;
-  readonly message: string;
-}
+export interface SessionProblem { readonly path: string | undefined; readonly cause: SessionRefusal; readonly message: string; }
 
 export interface SessionStatus {
-  readonly mode: Mode;
-  readonly live: boolean;
-  readonly roomId: string;
-  readonly role: Role;
-  readonly participants: readonly Participant[];
-  readonly paths: readonly string[];
-  readonly cut: GrantCut | undefined;
-  readonly documents: readonly string[];
+  readonly mode: Mode; readonly live: boolean; readonly roomId: string; readonly role: Role;
+  readonly participants: readonly Participant[]; readonly paths: readonly string[];
+  readonly cut: GrantCut | undefined; readonly documents: readonly string[];
   readonly problems: readonly SessionProblem[];
 }
 
 export interface HostedSession {
-  readonly roomId: string;
-  readonly role: Role;
-  readonly inviteUrl: string;
-  readonly pageUrl: string;
-  readonly paths: readonly string[];
-  readonly cut: GrantCut | undefined;
+  readonly roomId: string; readonly role: Role; readonly inviteUrl: string; readonly pageUrl: string;
+  readonly paths: readonly string[]; readonly cut: GrantCut | undefined;
   readonly participants: readonly Participant[];
 }
 
 export interface JoinedSession {
-  readonly roomId: string;
-  readonly role: Role;
-  readonly participants: readonly Participant[];
-  readonly paths: readonly string[];
-  readonly pathCount: number;
+  readonly roomId: string; readonly role: Role; readonly participants: readonly Participant[];
+  readonly paths: readonly string[]; readonly pathCount: number;
 }
 
 export interface HostOptions {
-  readonly root: string;
-  readonly serverUrl?: string;
-  readonly displayName: string;
-  readonly publishCursor?: boolean;
-  readonly notifyChanges?: boolean;
+  readonly root: string; readonly serverUrl?: string; readonly displayName: string;
+  readonly publishCursor?: boolean; readonly notifyChanges?: boolean;
 }
 
 export interface JoinOptions {
-  readonly invite: string;
-  readonly displayName: string;
-  readonly publishCursor?: boolean;
+  readonly invite: string; readonly displayName: string; readonly publishCursor?: boolean;
   readonly notifyChanges?: boolean;
 }
 
-export interface SharedText {
-  readonly path: string;
-  readonly text: string;
-}
+export interface SharedText { readonly path: string; readonly text: string; }
 
 export interface EditOutcome {
-  readonly path: string;
-  readonly length: number;
-  readonly disk: 'none' | 'written' | 'unchanged' | 'refused';
+  readonly path: string; readonly length: number; readonly disk: 'none' | 'written' | 'unchanged' | 'refused';
 }
 
 export interface PathChange {
-  readonly path: string;
-  readonly kind: 'changed' | 'appeared' | 'disappeared';
-  readonly length: number;
-  readonly hunk: readonly string[];
-  readonly truncated: boolean;
+  readonly path: string; readonly kind: 'changed' | 'appeared' | 'disappeared'; readonly length: number;
+  readonly hunk: readonly string[]; readonly truncated: boolean;
 }
 
 export interface WaitReport {
-  readonly changes: readonly PathChange[];
-  readonly peersChanged: boolean;
-  readonly listingChanged: boolean;
-  readonly timedOut: boolean;
-  readonly ended: boolean;
-  readonly omitted: number;
-  readonly watched: number;
-  readonly documents: number;
-  readonly participants: number;
-  readonly timeoutMs: number;
+  readonly changes: readonly PathChange[]; readonly peersChanged: boolean; readonly listingChanged: boolean;
+  readonly timedOut: boolean; readonly ended: boolean; readonly omitted: number; readonly watched: number;
+  readonly documents: number; readonly participants: number; readonly timeoutMs: number;
 }
 
-export interface WaitOptions {
-  readonly paths?: readonly string[] | undefined;
-  readonly timeoutMs: number;
-}
+export interface WaitOptions { readonly paths?: readonly string[] | undefined; readonly timeoutMs: number; }
 
-export type Activity =
-  | {
+export type Activity = | {
       readonly kind: 'document';
       readonly path: string;
       readonly length: number;
       readonly hunk: readonly string[];
       readonly truncated: boolean;
       readonly appeared: boolean;
-    }
-  | {
+    } | {
       readonly kind: 'peers';
       readonly joined: readonly string[];
       readonly left: readonly string[];
@@ -216,39 +140,26 @@ export type Activity =
 export type ActivityListener = (activity: Activity) => void;
 
 export interface SessionOptions {
-  readonly engines?: EngineFactory;
-  readonly startRelay?: RelayStarter;
-  readonly documentWaitMs?: number;
-  readonly grantWaitMs?: number;
-  readonly problemLimit?: number;
-  readonly cursorRenewMs?: number;
+  readonly engines?: EngineFactory; readonly startRelay?: RelayStarter; readonly documentWaitMs?: number;
+  readonly grantWaitMs?: number; readonly problemLimit?: number; readonly cursorRenewMs?: number;
   readonly notify?: ActivityListener;
 }
 
-class Listing implements SessionListing {
-  private paths: readonly string[] = [];
-
-  current(): readonly string[] {
-    return this.paths;
-  }
-
-  replace(paths: readonly string[]): void {
-    this.paths = [...paths];
-  }
+function makeListing(): SessionListing {
+  let paths: readonly string[] = [];
+  return {
+    current: () => paths, replace: (next) => {
+      paths = [...next];
+    }, };
 }
 
 function chain<T>(map: Map<string, Promise<void>>, path: string, work: () => Promise<T>): Promise<T> {
   const previous = map.get(path) ?? Promise.resolve();
   const next = previous.then(work, work);
-  const settled: Promise<void> = next.then(
-    () => undefined,
-    () => undefined,
-  );
+  const settled: Promise<void> = next.then(() => undefined, () => undefined);
   map.set(path, settled);
   void settled.then(() => {
-    if (map.get(path) === settled) {
-      map.delete(path);
-    }
+    if (map.get(path) === settled) map.delete(path);
   });
   return next;
 }
@@ -262,7 +173,7 @@ export class Session {
   private readonly cursorRenewMs: number | undefined;
   private readonly notify: ActivityListener | undefined;
   private relay: HostRelay | undefined;
-  private readonly listing = new Listing();
+  private readonly listing = makeListing();
   private readonly problems: SessionProblem[] = [];
   private readonly seeding = new Map<string, Promise<void>>();
   private readonly writing = new Map<string, Promise<void>>();
@@ -277,7 +188,6 @@ export class Session {
   private readonly waitEnders = new Set<() => void>();
   private readonly notifyLastAt = new Map<string, number>();
   private notifyWindow: number[] = [];
-
   private engine: SessionEngine | undefined;
   private mode: Mode | undefined;
   private root: string | undefined;
@@ -318,31 +228,22 @@ export class Session {
       try {
         relay = await this.startRelay();
       } catch (error: unknown) {
-        throw new SessionRefused('host-failed', sentence(error));
+        throw new SessionRefused('host-failed', errorText(error));
       }
     }
     const address = relay?.baseUrl ?? given ?? '';
     const base = sessionBase(address);
     if (base === undefined) {
       await relay?.stop();
-      throw new SessionRefused(
-        'not-a-server',
-        masked(address, `not a session address: ${address}`, '[address]'),
-      );
+      throw new SessionRefused('not-a-server', masked(address, `not a session address: ${address}`, '[address]'));
     }
     let engine: SessionEngine;
     try {
       engine = await this.engines.host({
-        baseUrl: base,
-        displayName: options.displayName,
-        listing: this.listing,
-      });
+        baseUrl: base, displayName: options.displayName, listing: this.listing, });
     } catch (error: unknown) {
       await relay?.stop();
-      throw new SessionRefused(
-        'host-failed',
-        masked(address, sentence(error), '[address]'),
-      );
+      throw new SessionRefused('host-failed', masked(address, errorText(error), '[address]'));
     }
     this.adopt(engine, {
       mode: 'host',
@@ -358,14 +259,9 @@ export class Session {
       throw new SessionRefused('no-invite', 'the room came up without an invite to hand on');
     }
     return {
-      roomId: engine.session().roomId,
-      role: engine.session().role,
-      inviteUrl: invite,
-      pageUrl: pageLink(invite),
-      paths: walked.paths,
-      cut: walked.cut,
-      participants: this.participants(),
-    };
+      roomId: engine.session().roomId, role: engine.session().role,
+      inviteUrl: invite, pageUrl: pageLink(invite), paths: walked.paths, cut: walked.cut,
+      participants: this.participants(), };
   }
 
   async join(options: JoinOptions): Promise<JoinedSession> {
@@ -379,7 +275,7 @@ export class Session {
     try {
       engine = await this.engines.join({ invite, displayName: options.displayName });
     } catch (error: unknown) {
-      throw new SessionRefused('join-failed', masked(invite, sentence(error)));
+      throw new SessionRefused('join-failed', masked(invite, errorText(error)));
     }
     this.adopt(engine, {
       mode: 'guest',
@@ -390,28 +286,16 @@ export class Session {
     const info = engine.session();
     const paths = this.grantedPaths();
     return {
-      roomId: info.roomId,
-      role: info.role,
-      participants: this.participants(),
-      paths,
-      pathCount: paths.length,
-    };
+      roomId: info.roomId, role: info.role, participants: this.participants(), paths, pathCount: paths.length, };
   }
 
   status(): SessionStatus {
     const engine = this.requireLive('reporting the session');
     const info = engine.session();
     return {
-      mode: this.mode as Mode,
-      live: this.live,
-      roomId: info.roomId,
-      role: info.role,
-      participants: this.participants(),
-      paths: this.grantedPaths(),
-      cut: this.cut,
-      documents: info.documents,
-      problems: [...this.problems],
-    };
+      mode: this.mode as Mode, live: this.live, roomId: info.roomId, role: info.role,
+      participants: this.participants(), paths: this.grantedPaths(), cut: this.cut, documents: info.documents,
+      problems: [...this.problems], };
   }
 
   async leave(): Promise<void> {
@@ -432,14 +316,14 @@ export class Session {
     this.cut = undefined;
     this.live = false;
     this.notifyEnabled = false;
+
     this.endWaits();
     try {
       if (published) {
+
         engine.setAwareness(null);
       }
-      if (mode === 'host') {
-        await engine.closeRoom();
-      }
+      if (mode === 'host') await engine.closeRoom();
     } finally {
       try {
         await engine.disconnect();
@@ -458,55 +342,38 @@ export class Session {
     const aware = new Set<string>();
     const where = new Map<string, string>();
     const cursors = new Map<string, CursorPosition>();
+
     const indexByPath = new Map<string, (offset: number) => Position>();
     for (const presence of engine.presence()) {
       const peer: PeerInfo | undefined = presence.peer;
       const state = presence.state;
-      if (peer === undefined || state === undefined) {
-        continue;
-      }
+      if (peer === undefined || state === undefined) continue;
       aware.add(peer.peer_id);
-      if (state.path === undefined) {
-        continue;
-      }
+      if (state.path === undefined) continue;
       where.set(peer.peer_id, state.path);
-      if (state.selection === undefined) {
-        continue;
-      }
+      if (state.selection === undefined) continue;
       const resolved = engine.resolveSelection(state.path, state.selection);
-      if (resolved === undefined) {
-        continue;
-      }
+      if (resolved === undefined) continue;
       let index = indexByPath.get(state.path);
       if (index === undefined) {
         index = positionIndex(engine.text(state.path));
         indexByPath.set(state.path, index);
       }
       cursors.set(peer.peer_id, {
-        path: state.path,
-        anchor: index(resolved.anchor),
-        head: index(resolved.head),
-      });
+        path: state.path, anchor: index(resolved.anchor), head: index(resolved.head), });
     }
     const info = engine.session();
     const rows: Participant[] = [];
     const seen = new Set<string>();
     for (const peer of [info.peer, ...info.peers]) {
-      if (seen.has(peer.peer_id)) {
-        continue;
-      }
+      if (seen.has(peer.peer_id)) continue;
       seen.add(peer.peer_id);
       const path = where.get(peer.peer_id);
       const cursor = cursors.get(peer.peer_id);
       rows.push({
-        peerId: peer.peer_id,
-        displayName: peer.display_name,
-        role: peer.role,
-        aware: aware.has(peer.peer_id),
-        self: peer.peer_id === info.peer.peer_id,
-        ...(path === undefined ? {} : { path }),
-        ...(cursor === undefined ? {} : { cursor }),
-      });
+        peerId: peer.peer_id, displayName: peer.display_name, role: peer.role, aware: aware.has(peer.peer_id),
+        self: peer.peer_id === info.peer.peer_id, ...(path === undefined ? {} : { path }),
+        ...(cursor === undefined ? {} : { cursor }), });
     }
     return rows;
   }
@@ -515,21 +382,15 @@ export class Session {
     const watch = options.paths;
     const includeRoster = options.paths === undefined;
     const ready = this.takeChanges(watch, includeRoster);
-    if (ready !== undefined) {
-      return ready;
-    }
+    if (ready !== undefined) return ready;
     const watched = [...new Set(watch ?? this.defaultWatch())];
     return await new Promise<WaitReport>((settle, reject) => {
       let finished = false;
       let settling: NodeJS.Timeout | undefined;
       const finish = (report: WaitReport | undefined, error?: unknown): void => {
-        if (finished) {
-          return;
-        }
+        if (finished) return;
         finished = true;
-        if (settling !== undefined) {
-          clearTimeout(settling);
-        }
+        if (settling !== undefined) clearTimeout(settling);
         clearTimeout(deadline);
         this.waiters.delete(wake);
         this.waitEnders.delete(end);
@@ -542,24 +403,22 @@ export class Session {
       const check = (fallback?: () => WaitReport): void => {
         try {
           const report = this.takeChanges(watch, includeRoster) ?? fallback?.();
-          if (report !== undefined) {
-            finish(report);
-          }
+          if (report !== undefined) finish(report);
         } catch (error) {
           finish(undefined, error);
         }
       };
+
       const wake = (): void => {
-        if (settling !== undefined) {
-          return;
-        }
+        if (settling !== undefined) return;
         settling = setTimeout(() => {
           settling = undefined;
           check();
         }, WAIT_SETTLE_MS);
       };
       const deadline = setTimeout(() => {
-        check(() => this.summary(watch ?? this.defaultWatch(), true, false, options.timeoutMs));
+
+        check(() => this.report(watch ?? this.defaultWatch(), { timedOut: true, timeoutMs: options.timeoutMs }, this.engine?.session()));
       }, options.timeoutMs);
       const end = (): void => {
         finish(this.endedReport(watched));
@@ -580,6 +439,7 @@ export class Session {
     } finally {
       await engine.close(path);
     }
+
     this.showCursor(path, 0);
     return { path, text };
   }
@@ -606,10 +466,8 @@ export class Session {
   private async editNow(path: string, next: (replica: string) => string): Promise<EditOutcome> {
     const engine = this.requireLive('editing a document');
     if (engine.session().role === 'viewer') {
-      throw new SessionRefused(
-        'read-only',
-        `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`,
-      );
+      throw new SessionRefused('read-only',
+        `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`);
     }
     this.assertGrantPath(path);
     await engine.open(path);
@@ -626,21 +484,17 @@ export class Session {
         throw new SessionRefused('too-large', `${path} would be over the ${MAX_GRANT_FILE_BYTES} bytes a session carries`);
       }
       const delta = diff(replica, wanted);
-      if (delta.end > delta.start) {
-        engine.delete(path, delta.start, delta.end - delta.start);
-      }
-      if (delta.text !== '') {
-        engine.insert(path, delta.start, delta.text);
-      }
+      if (delta.end > delta.start) engine.delete(path, delta.start, delta.end - delta.start);
+      if (delta.text !== '') engine.insert(path, delta.start, delta.text);
       if (delta.start !== delta.end || delta.text !== '') {
+
         caret = delta.start + delta.text.length;
       }
     } finally {
       await engine.close(path);
     }
-    if (caret !== undefined) {
-      this.showCursor(path, caret);
-    }
+    if (caret !== undefined) this.showCursor(path, caret);
+
     this.baseline.set(path, wanted);
     return { path, length: wanted.length, disk: await this.keepWorkingCopy(path, wanted) };
   }
@@ -655,12 +509,9 @@ export class Session {
 
   private assertFree(what: 'host' | 'join'): void {
     const engine = this.engine;
-    if (engine === undefined) {
-      return;
-    }
+    if (engine === undefined) return;
     const info = engine.session();
-    throw new SessionRefused(
-      'busy',
+    throw new SessionRefused('busy',
       `${what} was asked for while this process is already ${this.mode} of room ${info.roomId}: leave that session first`,
     );
   }
@@ -706,22 +557,16 @@ export class Session {
   }
 
   private showCursor(path: string, at: number): void {
-    if (!this.cursorEnabled) {
-      return;
-    }
+    if (!this.cursorEnabled) return;
     const engine = this.engine;
-    if (engine === undefined) {
-      return;
-    }
+    if (engine === undefined) return;
     this.cursor = { path, at };
     engine.setSelection(path, { anchor: at, head: at });
     this.armCursorRenewal();
   }
 
   private armCursorRenewal(): void {
-    if (this.cursorTimer !== undefined) {
-      return;
-    }
+    if (this.cursorTimer !== undefined) return;
     const timer = setInterval(() => {
       const engine = this.engine;
       const cursor = this.cursor;
@@ -729,6 +574,7 @@ export class Session {
         engine.setSelection(cursor.path, { anchor: cursor.at, head: cursor.at });
       }
     }, this.renewalMs());
+
     timer.unref();
     this.cursorTimer = timer;
   }
@@ -746,48 +592,40 @@ export class Session {
   }
 
   private renewalMs(): number {
-    if (this.cursorRenewMs !== undefined) {
-      return this.cursorRenewMs;
-    }
+    if (this.cursorRenewMs !== undefined) return this.cursorRenewMs;
     return this.roomRenewMs() ?? DEFAULT_CURSOR_RENEW_MS;
   }
 
   private requireLive(what: string): SessionEngine {
     const engine = this.engine;
     if (engine === undefined) {
-      throw new SessionRefused(
-        'no-session',
-        `${what} needs a live session and there is none: host a folder or join an invite first`,
-      );
+      throw new SessionRefused('no-session',
+        `${what} needs a live session and there is none: host a folder or join an invite first`);
     }
     return engine;
   }
 
   private noteEvent(event: EngineEvent): void {
     switch (event.type) {
-      case 'reconnecting':
-      case 'disconnected':
-      case 'roomGone':
-        this.live = false;
+      case 'reconnecting': case 'disconnected': case 'roomGone': this.live = false;
         this.wakeWaiters();
         break;
       case 'documentChanged': {
         this.live = true;
         void this.applyFromRoom(event.path);
+
         try {
           this.recordDocument(event.path);
         } catch (error: unknown) {
-          this.note(event.path, 'room-error', `recording the change to ${event.path} failed: ${sentence(error)}`);
+          this.note(event.path, 'room-error', `recording the change to ${event.path} failed: ${errorText(error)}`);
           this.wakeWaiters();
         }
         break;
       }
-      case 'documentsChanged':
-        this.live = true;
+      case 'documentsChanged': this.live = true;
         void this.seedRoom(event.documents);
         break;
-      case 'grantChanged':
-        this.live = true;
+      case 'grantChanged': this.live = true;
         this.pendingListing = true;
         this.wakeWaiters();
         break;
@@ -796,63 +634,51 @@ export class Session {
         try {
           this.recordPeers(event.peers);
         } catch (error: unknown) {
-          this.note(undefined, 'room-error', `recording the room's peers failed: ${sentence(error)}`);
+          this.note(undefined, 'room-error', `recording the room's peers failed: ${errorText(error)}`);
           this.wakeWaiters();
         }
         break;
       }
-      case 'presenceChanged':
-      case 'hostAttached':
-        this.live = true;
+      case 'presenceChanged': case 'hostAttached': this.live = true;
         break;
-      case 'sessionError':
-        this.note(
-          undefined,
-          'room-error',
-          `the room refused something with no request to attach it to: ${event.code} ${event.message}`,
-        );
-        break;
-      case 'hostDetached':
+      case 'sessionError': this.note(undefined, 'room-error',
+          `the room refused something with no request to attach it to: ${event.code} ${event.message}`);
         break;
     }
   }
 
   private async applyFromRoom(path: string): Promise<void> {
-    await this.serialized(path, async () => {
+    await chain(this.writing, path, async () => {
       const engine = this.engine;
       const root = this.root;
-      if (engine === undefined || root === undefined) {
-        return;
-      }
+      if (engine === undefined || root === undefined) return;
       try {
-        const current = await readGrantedFile(root, path);
-        if (current.kind === 'refused') {
-          this.note(path, current.cause, `the room changed ${path}, which this folder will not resolve`);
-          return;
-        }
-        // text() is '' for a missing document and for an empty one. has()
-        // separates them, or a missing document would empty the file.
-        if (!engine.has(path)) {
-          this.note(
-            path,
-            'no-document',
-            `the room changed ${path} and this replica holds no document for it, so the folder was left alone`,
-          );
-          return;
-        }
-        const text = engine.text(path);
-        if (current.text === text) {
-          return;
-        }
-        await writeWorkingCopy(root, path, text);
+        await this.writeBack(root, path, `the room changed ${path}, which this folder will not resolve`, () => {
+          if (!engine.has(path)) {
+            this.note(path, 'no-document',
+              `the room changed ${path} and this replica holds no document for it, so the folder was left alone`);
+            return undefined;
+          }
+          return engine.text(path);
+        });
       } catch (error: unknown) {
-        this.note(path, 'write-failed', `the room changed ${path} and writing it failed: ${sentence(error)}`);
+        this.note(path, 'write-failed', `the room changed ${path} and writing it failed: ${errorText(error)}`);
       }
     });
   }
 
-  private serialized<T>(path: string, work: () => Promise<T>): Promise<T> {
-    return chain(this.writing, path, work);
+  private async writeBack(root: string, path: string, refusedMessage: string,
+    text: () => string | undefined): Promise<EditOutcome['disk']> {
+    const current = await readGrantedFile(root, path);
+    if (current.kind === 'refused') {
+      this.note(path, current.cause, refusedMessage);
+      return 'refused';
+    }
+    const wanted = text();
+    if (wanted === undefined) return 'refused';
+    if (current.text === wanted) return 'unchanged';
+    await writeWorkingCopy(root, path, wanted);
+    return 'written';
   }
 
   private mutating<T>(work: () => Promise<T>): Promise<T> {
@@ -860,39 +686,29 @@ export class Session {
   }
 
   private async seedRoom(documents: readonly string[]): Promise<void> {
+
     const granted = new Set(this.grantedPaths());
     const generation = this.sessionGeneration;
     for (const path of documents) {
-      if (generation !== this.sessionGeneration) {
-        return;
-      }
+      if (generation !== this.sessionGeneration) return;
       try {
         await this.seedDocument(path, true, granted, generation);
       } catch (error: unknown) {
-        this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${sentence(error)}`);
+        this.note(path, causeOf(error), `the room holds ${path} and this host could not seed it: ${errorText(error)}`);
       }
     }
   }
 
-  private async seedDocument(
-    path: string,
-    fromRoom: boolean,
-    granted?: ReadonlySet<string>,
-    generation?: number,
-  ): Promise<void> {
+  private async seedDocument(path: string, fromRoom: boolean, granted?: ReadonlySet<string>,
+    generation?: number): Promise<void> {
     const engine = this.requireLive('seeding a document');
     const root = this.root;
-    if (root === undefined || engine.has(path)) {
-      return;
-    }
-    if (generation !== undefined && generation !== this.sessionGeneration) {
-      return;
-    }
+    if (root === undefined || engine.has(path)) return;
+
+    if (generation !== undefined && generation !== this.sessionGeneration) return;
     if (fromRoom && !(granted ?? new Set(this.grantedPaths())).has(path)) {
-      throw new SessionRefused(
-        'not-granted',
-        `${path} is not in the room's listing, so this host will not seed it from its folder`,
-      );
+      throw new SessionRefused('not-granted',
+        `${path} is not in the room's listing, so this host will not seed it from its folder`);
     }
     const inFlight = this.seeding.get(path);
     if (inFlight !== undefined) {
@@ -904,9 +720,7 @@ export class Session {
     try {
       await seed;
     } finally {
-      if (this.seeding.get(path) === seed) {
-        this.seeding.delete(path);
-      }
+      if (this.seeding.get(path) === seed) this.seeding.delete(path);
     }
   }
 
@@ -915,43 +729,33 @@ export class Session {
     if (read.kind === 'refused') {
       throw new SessionRefused(read.cause, `${path} is in the room's open set and the grant will not read it`);
     }
-    if (engine.has(path)) {
-      return;
-    }
+
+    if (engine.has(path)) return;
     engine.insert(path, 0, toCrdt(read.text));
+
     this.baseline.set(path, engine.text(path));
   }
 
   private async awaitDocument(path: string): Promise<void> {
     const engine = this.requireLive('waiting for a document');
-    if (this.mode === 'host') {
-      await this.seedDocument(path, false);
-    }
-    if (engine.has(path)) {
-      return;
-    }
+    if (this.mode === 'host') await this.seedDocument(path, false);
+    if (engine.has(path)) return;
     if (!(await this.awaitSeat())) {
-      throw new SessionRefused(
-        'timed-out',
+      throw new SessionRefused('timed-out',
         `no state has committed this seat within ${this.seatWaitMs()} ms, so nothing this seat publishes has reached the room and ${path} was never asked for: a host may take its own awareness_renew_ms to answer an announcement`,
       );
     }
     const arrived = await this.until(() => this.engine?.has(path) === true, this.documentWaitMs);
     if (!arrived) {
       const open = engine.session().documents;
-      throw new SessionRefused(
-        'timed-out',
+      throw new SessionRefused('timed-out',
         `no text for ${path} arrived within ${this.documentWaitMs} ms: the room's open set is ${open.length === 0 ? 'empty' : open.join(', ')}`,
       );
     }
   }
 
-  // An uncommitted seat publishes nothing, holds included. Ask for a
-  // document only after commit.
   private async awaitSeat(): Promise<boolean> {
-    if (this.seatCommitted()) {
-      return true;
-    }
+    if (this.seatCommitted()) return true;
     return await this.until(() => this.seatCommitted(), this.seatWaitMs());
   }
 
@@ -966,25 +770,15 @@ export class Session {
 
   private async keepWorkingCopy(path: string, text: string): Promise<EditOutcome['disk']> {
     const root = this.root;
-    if (root === undefined) {
-      return 'none';
-    }
-    return this.serialized(path, async () => {
-      const engine = this.engine;
-      const wanted = engine !== undefined && engine.has(path) ? engine.text(path) : text;
+    if (root === undefined) return 'none';
+    return chain(this.writing, path, async () => {
       try {
-        const current = await readGrantedFile(root, path);
-        if (current.kind === 'refused') {
-          this.note(path, current.cause, `${path} holds the edit in the room and this folder would not resolve it`);
-          return 'refused';
-        }
-        if (current.text === wanted) {
-          return 'unchanged';
-        }
-        await writeWorkingCopy(root, path, wanted);
-        return 'written';
+        return await this.writeBack(root, path, `${path} holds the edit in the room and this folder would not resolve it`, () => {
+          const engine = this.engine;
+          return engine !== undefined && engine.has(path) ? engine.text(path) : text;
+        });
       } catch (error: unknown) {
-        this.note(path, 'write-failed', `${path} holds the edit in the room and writing it failed: ${sentence(error)}`);
+        this.note(path, 'write-failed', `${path} holds the edit in the room and writing it failed: ${errorText(error)}`);
         return 'refused';
       }
     });
@@ -999,24 +793,18 @@ export class Session {
   private assertShared(path: string): void {
     this.assertGrantPath(path);
     if (!this.grantedPaths().includes(path)) {
-      throw new SessionRefused(
-        'not-granted',
-        `${path} is not in the room's listing, so there is no shared text for it here`,
-      );
+      throw new SessionRefused('not-granted',
+        `${path} is not in the room's listing, so there is no shared text for it here`);
     }
   }
 
   private async until(holds: () => boolean, ms: number): Promise<boolean> {
-    if (holds()) {
-      return true;
-    }
+    if (holds()) return true;
     const engine = this.requireLive('waiting');
     return await new Promise<boolean>((settle) => {
       let finished = false;
       const finish = (value: boolean): void => {
-        if (finished) {
-          return;
-        }
+        if (finished) return;
         finished = true;
         clearTimeout(deadline);
         clearInterval(poll);
@@ -1024,14 +812,10 @@ export class Session {
         settle(value);
       };
       const off = engine.on(() => {
-        if (holds()) {
-          finish(true);
-        }
+        if (holds()) finish(true);
       });
       const poll = setInterval(() => {
-        if (holds()) {
-          finish(true);
-        }
+        if (holds()) finish(true);
       }, POLL_MS);
       const deadline = setTimeout(() => {
         finish(holds());
@@ -1042,17 +826,10 @@ export class Session {
   private async settleGrant(): Promise<void> {
     const engine = this.requireLive('settling the grant');
     const info = engine.session();
-    if (info.role === 'host' || info.documents.length > 0 || engine.grantedPaths().length > 0) {
-      return;
-    }
-    const arrived = await this.until(
-      () => (this.engine?.grantedPaths().length ?? 0) > 0,
-      this.grantWaitMs,
-    );
+    if (info.role === 'host' || info.documents.length > 0 || engine.grantedPaths().length > 0) return;
+    const arrived = await this.until(() => (this.engine?.grantedPaths().length ?? 0) > 0, this.grantWaitMs);
     if (!arrived) {
-      this.note(
-        undefined,
-        'timed-out',
+      this.note(undefined, 'timed-out',
         `no listing arrived within ${this.grantWaitMs} ms, which an empty folder and one still on its way both look like here: this replica holds ${engine.grantedPaths().length} granted path(s)`,
       );
     }
@@ -1062,6 +839,7 @@ export class Session {
     const engine = this.engine;
     if (this.notifyEnabled && this.notify !== undefined && engine !== undefined && engine.has(path)) {
       const current = engine.text(path);
+
       const before = this.notifyBaseline.get(path) ?? this.baseline.get(path);
       if (before === undefined) {
         if (hasLoneSurrogate(current)) {
@@ -1076,35 +854,22 @@ export class Session {
           this.note(path, 'bad-change', hunk.refusal);
         } else {
           this.notifyBaseline.set(path, current);
-          if (hunk.lines.length > 0) {
-            this.emitDocument(path, current.length, hunk.lines, hunk.truncated, false);
-          }
+          if (hunk.lines.length > 0) this.emitDocument(path, current.length, hunk.lines, hunk.truncated, false);
         }
       }
     }
     this.wakeWaiters();
   }
 
-  private emitDocument(
-    path: string,
-    length: number,
-    hunk: readonly string[],
-    truncated: boolean,
-    appeared: boolean,
-  ): void {
+  private emitDocument(path: string, length: number, hunk: readonly string[],
+    truncated: boolean, appeared: boolean): void {
     const notify = this.notify;
-    if (notify === undefined) {
-      return;
-    }
+    if (notify === undefined) return;
     const now = Date.now();
     const last = this.notifyLastAt.get(path);
-    if (last !== undefined && now - last < NOTIFY_PER_PATH_MS) {
-      return;
-    }
+    if (last !== undefined && now - last < NOTIFY_PER_PATH_MS) return;
     this.notifyWindow = this.notifyWindow.filter((at) => now - at < NOTIFY_WINDOW_MS);
-    if (this.notifyWindow.length >= NOTIFY_MAX_PER_WINDOW) {
-      return;
-    }
+    if (this.notifyWindow.length >= NOTIFY_MAX_PER_WINDOW) return;
     this.notifyLastAt.set(path, now);
     this.notifyWindow.push(now);
     notify({ kind: 'document', path, length, hunk, truncated, appeared });
@@ -1115,24 +880,17 @@ export class Session {
     const joined = [...now].filter(([id]) => !this.lastPeers.has(id));
     const left = [...this.lastPeers].filter(([id]) => !now.has(id));
     this.lastPeers = now;
-    if (joined.length === 0 && left.length === 0) {
-      return;
-    }
+    if (joined.length === 0 && left.length === 0) return;
     this.pendingPeers = true;
     if (this.notifyEnabled && this.notify !== undefined) {
       this.notify({
-        kind: 'peers',
-        joined: joined.slice(0, NOTIFY_MAX_NAMES).map(([, name]) => name),
-        left: left.slice(0, NOTIFY_MAX_NAMES).map(([, name]) => name),
-      });
+        kind: 'peers', joined: joined.slice(0, NOTIFY_MAX_NAMES).map(([, name]) => name),
+        left: left.slice(0, NOTIFY_MAX_NAMES).map(([, name]) => name), });
     }
     this.wakeWaiters();
   }
 
-  private takeChanges(
-    watch: readonly string[] | undefined,
-    includeRoster: boolean,
-  ): WaitReport | undefined {
+  private takeChanges(watch: readonly string[] | undefined, includeRoster: boolean): WaitReport | undefined {
     const engine = this.requireLive('waiting for a change');
     const watched = [...new Set(watch ?? this.defaultWatch())];
     const changes: PathChange[] = [];
@@ -1141,9 +899,7 @@ export class Session {
     let omitted = 0;
     for (const path of watched) {
       const change = this.changeFor(path, engine);
-      if (change === undefined) {
-        continue;
-      }
+      if (change === undefined) continue;
       const size = sizeOfChange(change);
       if (changes.length > 0 && bytes + size > MAX_REPORT_BYTES) {
         omitted += 1;
@@ -1156,7 +912,8 @@ export class Session {
     const peers = includeRoster && this.pendingPeers;
     const listing = includeRoster && this.pendingListing;
     if (changes.length === 0 && !peers && !listing) {
-      return this.live ? undefined : this.summary(watched, false, true);
+
+      return this.live ? undefined : this.report(watched, { ended: true }, engine.session());
     }
     const info = engine.session();
     for (const path of committed) {
@@ -1166,20 +923,9 @@ export class Session {
         this.baseline.delete(path);
       }
     }
-    if (peers) {
-      this.pendingPeers = false;
-    }
-    if (listing) {
-      this.pendingListing = false;
-    }
-    return this.emptyReport(watched, {
-      changes,
-      peersChanged: peers,
-      listingChanged: listing,
-      omitted,
-      documents: info.documents.length,
-      participants: participantCount(info),
-    });
+    if (peers) this.pendingPeers = false;
+    if (listing) this.pendingListing = false;
+    return this.report(watched, { changes, peersChanged: peers, listingChanged: listing, omitted }, info);
   }
 
   private changeFor(path: string, engine: SessionEngine): PathChange | undefined {
@@ -1200,117 +946,72 @@ export class Session {
     if (hunk.refusal !== undefined) {
       throw new SessionRefused('bad-change', `${path}: ${hunk.refusal}`);
     }
-    if (hunk.lines.length === 0) {
-      return undefined;
-    }
+    if (hunk.lines.length === 0) return undefined;
     return { path, kind: 'changed', length: after.length, hunk: hunk.lines, truncated: hunk.truncated };
   }
 
   private defaultWatch(): readonly string[] {
     const engine = this.requireLive('waiting for a change');
-    return [
-      ...new Set([...engine.grantedPaths(), ...engine.session().documents, ...this.baseline.keys()]),
-    ];
+    return [ ...new Set([...engine.grantedPaths(), ...engine.session().documents, ...this.baseline.keys()]), ];
   }
 
-  private summary(watched: readonly string[], timedOut: boolean, ended: boolean, timeoutMs = 0): WaitReport {
-    const info = this.requireLive('waiting for a change').session();
-    return this.emptyReport(watched, {
-      timedOut,
-      ended,
-      documents: info.documents.length,
-      participants: participantCount(info),
-      timeoutMs,
-    });
-  }
-
-  private emptyReport(watched: readonly string[], over: Partial<WaitReport> = {}): WaitReport {
+  private report(watched: readonly string[], fields: Partial<WaitReport>, info?: SessionInfo): WaitReport {
     return {
-      changes: [],
-      peersChanged: false,
-      listingChanged: false,
-      timedOut: false,
-      ended: false,
-      omitted: 0,
-      watched: watched.length,
-      documents: 0,
-      participants: 0,
-      timeoutMs: 0,
-      ...over,
-    };
+      changes: [], peersChanged: false, listingChanged: false, timedOut: false,
+      ended: false, omitted: 0, timeoutMs: 0, ...fields,
+      watched: watched.length, documents: info?.documents.length ?? 0,
+      participants: info === undefined ? 0 : participantCount(info), };
   }
 
   private wakeWaiters(): void {
-    for (const wake of [...this.waiters]) {
-      wake();
-    }
+    for (const wake of [...this.waiters]) wake();
   }
 
   endWaits(): void {
-    for (const end of [...this.waitEnders]) {
-      end();
-    }
+    for (const end of [...this.waitEnders]) end();
     this.waitEnders.clear();
   }
 
   private endedReport(watched: readonly string[]): WaitReport {
-    return this.emptyReport(watched, { ended: true });
+    return this.report(watched, { ended: true });
   }
 
   private note(path: string | undefined, cause: SessionRefusal, message: string): void {
     this.problems.push({ path, cause, message });
-    while (this.problems.length > this.problemLimit) {
-      this.problems.shift();
-    }
+    while (this.problems.length > this.problemLimit) this.problems.shift();
   }
 }
 
 const POLL_MS = 20;
-
 const WAIT_SETTLE_MS = 50;
-
 const MAX_REPORT_BYTES = 16 * 1024;
-
 const NOTIFY_PER_PATH_MS = 500;
-
 const NOTIFY_MAX_PER_WINDOW = 20;
 const NOTIFY_WINDOW_MS = 1_000;
-
 const NOTIFY_MAX_NAMES = 8;
 
 function sizeOfChange(change: PathChange): number {
   let total = Buffer.byteLength(change.path, 'utf8') + 1;
-  for (const line of change.hunk) {
-    total += Buffer.byteLength(line, 'utf8') + 1;
-  }
+  for (const line of change.hunk) total += Buffer.byteLength(line, 'utf8') + 1;
   return total;
 }
 
 function participantCount(info: SessionInfo): number {
   const seen = new Set<string>();
   seen.add(info.peer.peer_id);
-  for (const peer of info.peers) {
-    seen.add(peer.peer_id);
-  }
+  for (const peer of info.peers) seen.add(peer.peer_id);
   return seen.size;
 }
 
 const SEAT_MARGIN_MS = 1_000;
-
 const DEFAULT_CURSOR_RENEW_MS = 15_000;
 
 function assertChange(change: TextChange, length: number): void {
-  const fits =
-    Number.isInteger(change.start) &&
-    Number.isInteger(change.end) &&
-    change.start >= 0 &&
-    change.end >= change.start &&
-    change.end <= length;
+  const fits = Number.isInteger(change.start) && Number.isInteger(change.end) && change.start >= 0 &&
+    change.end >= change.start && change.end <= length;
   if (!fits) {
-    throw new SessionRefused(
-      'bad-change',
-      `a change of [${change.start}, ${change.end}) does not fit the ${length} code units the replica holds`,
-    );
+    throw new SessionRefused('bad-change',
+      `a change of [${change.start}, ${change.end}) does not fit the ${length} code units the replica holds`);
   }
 }
 
@@ -1324,10 +1025,7 @@ async function writeWorkingCopy(root: string, path: string, text: string): Promi
   }
   const written = await writeGrantedFile(root, path, text);
   if (written.kind === 'refused') {
-    throw new SessionRefused(
-      written.cause,
-      `${JSON.stringify(path)} is not a file this folder will write`,
-    );
+    throw new SessionRefused(written.cause, `${JSON.stringify(path)} is not a file this folder will write`);
   }
 }
 
@@ -1335,7 +1033,7 @@ function causeOf(error: unknown): SessionRefusal {
   return error instanceof SessionRefused ? error.code : 'missing';
 }
 
-function sentence(error: unknown): string {
+function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 

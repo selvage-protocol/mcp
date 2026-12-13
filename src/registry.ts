@@ -1,48 +1,30 @@
 import { SchemaError, checkInputSchema, validate } from './schema.ts';
 import type { JsonSchema } from './schema.ts';
 
-interface TextContent {
-  readonly type: 'text';
-  readonly text: string;
-}
+interface TextContent { readonly type: 'text'; readonly text: string; }
 
 type ContentBlock = TextContent;
 
-export interface CallToolResult {
-  readonly content: readonly ContentBlock[];
-  readonly isError?: boolean;
-}
+export interface CallToolResult { readonly content: readonly ContentBlock[]; readonly isError?: boolean; }
 
-type ToolHandler = (
-  args: Readonly<Record<string, unknown>>,
-) => CallToolResult | Promise<CallToolResult>;
+type ToolHandler = (args: Readonly<Record<string, unknown>>) => CallToolResult | Promise<CallToolResult>;
 
 export interface ToolDefinition {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: JsonSchema;
+  readonly name: string; readonly description: string; readonly inputSchema: JsonSchema;
   readonly handler: ToolHandler;
 }
 
-export interface ToolDescription {
-  readonly name: string;
-  readonly description: string;
-  readonly inputSchema: JsonSchema;
-}
+export interface ToolDescription { readonly name: string; readonly description: string; readonly inputSchema: JsonSchema; }
 
-type ToolCallOutcome =
-  | { readonly kind: 'called'; readonly result: CallToolResult }
-  | { readonly kind: 'unknownTool' }
-  | { readonly kind: 'invalidArguments'; readonly problems: readonly string[] }
+type ToolCallOutcome = | { readonly kind: 'called'; readonly result: CallToolResult }
+  | { readonly kind: 'unknownTool' } | { readonly kind: 'invalidArguments'; readonly problems: readonly string[] }
   | { readonly kind: 'failed'; readonly reason: string };
 
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition>();
 
   register(tool: ToolDefinition): void {
-    if (typeof tool.name !== 'string' || tool.name === '') {
-      throw new SchemaError('a tool needs a name');
-    }
+    if (typeof tool.name !== 'string' || tool.name === '') throw new SchemaError('a tool needs a name');
     if (this.tools.has(tool.name)) {
       throw new SchemaError(`a tool named "${tool.name}" is already registered`);
     }
@@ -54,15 +36,7 @@ export class ToolRegistry {
   }
 
   list(): readonly ToolDescription[] {
-    return [...this.tools.values()].map(({ name, description, inputSchema }) => ({
-      name,
-      description,
-      inputSchema,
-    }));
-  }
-
-  has(name: string): boolean {
-    return this.tools.has(name);
+    return [...this.tools.values()].map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
   }
 
   async call(name: string, args: Record<string, unknown>): Promise<ToolCallOutcome> {

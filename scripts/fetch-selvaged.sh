@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Fetches the published selvaged binary into a directory and prints its path. The pinned
+# tag names a release commit, layers are digest-checked, and the version must print true.
+
 set -euo pipefail
 
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -23,6 +26,7 @@ work=$dest/.fetch
 rm -rf "$work"
 mkdir -p "$work/rootfs"
 
+# An anonymous pull token: the package is public, so nothing here is a credential.
 token=$(curl -fsS "$registry/token?scope=repository:$image:pull&service=ghcr.io" |
   python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')
 
