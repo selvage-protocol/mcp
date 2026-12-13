@@ -138,7 +138,7 @@ function validateInto(value: unknown, schema: JsonSchema, at: string, problems: 
     return;
   }
   const types = typesOf(schema);
-  if (types.length > 0 && !types.some((type) => TYPE_CHECKS[type](value))) {
+  if (types.length > 0 && !types.some((type) => TYPE_CHECKS[type]?.(value) ?? false)) {
     problems.push(`${where}: expected ${types.join(' or ')}, got ${describe(value)}`);
     return;
   }

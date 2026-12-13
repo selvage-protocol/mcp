@@ -85,13 +85,13 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     client.socket.close(closeCode(codeName), message);
   };
 
-  const fail = (client: Client, id: number, codeName: string, message: string): void => {
-    respond(client, id, undefined, { code: codeName, message });
-  };
-
   const respond = (client: Client, id: number, result: unknown, error?: { code: string; message: string }): void => {
     const body = error === undefined ? { result: result ?? {} } : { error };
     transmit(client, JSON.stringify({ v: WIRE_VERSION, id, ...body }));
+  };
+
+  const fail = (client: Client, id: number, codeName: string, message: string): void => {
+    respond(client, id, undefined, { code: codeName, message });
   };
 
   const eachPeer = (room: Room, except: string | undefined, fn: (client: Client) => void): void => {
@@ -247,7 +247,7 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
       const displayName = validDisplayName(params['display_name']);
 
       if (displayName === undefined) {
-        fail(client, id, code.badParams, BAD_NAME_MESSAGE);
+        fail(client, id, code.badParams, 'the display_name is blank, over the bound, or carries control characters');
         return;
       }
       if (room === undefined) {

@@ -772,11 +772,10 @@ export class Session {
     const root = this.root;
     if (root === undefined) return 'none';
     return chain(this.writing, path, async () => {
+      const engine = this.engine;
+      const wanted = engine !== undefined && engine.has(path) ? engine.text(path) : text;
       try {
-        return await this.writeBack(root, path, `${path} holds the edit in the room and this folder would not resolve it`, () => {
-          const engine = this.engine;
-          return engine !== undefined && engine.has(path) ? engine.text(path) : text;
-        });
+        return await this.writeBack(root, path, `${path} holds the edit in the room and this folder would not resolve it`, () => wanted);
       } catch (error: unknown) {
         this.note(path, 'write-failed', `${path} holds the edit in the room and writing it failed: ${errorText(error)}`);
         return 'refused';
