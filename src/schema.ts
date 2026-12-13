@@ -43,12 +43,12 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
     }
   }
   const type = schema['type'];
-  const types = typesOf(schema as JsonSchema);
+  const listed = type === undefined ? [] : Array.isArray(type) ? type : [type];
   if (type !== undefined) {
-    if (types.length === 0) {
+    if (listed.length === 0) {
       throw new SchemaError(`${where} has an empty "type"`);
     }
-    for (const one of types) {
+    for (const one of listed) {
       if (!(TYPES as readonly string[]).includes(one)) {
         throw new SchemaError(`${where} has a "type" that is not a JSON Schema type: ${JSON.stringify(one)}`);
       }
@@ -59,6 +59,7 @@ function checkSchema(schema: unknown, at: string): asserts schema is JsonSchema 
   const additional = schema['additionalProperties'];
   const items = schema['items'];
   const names = schema['enum'];
+  const types = typesOf(schema as JsonSchema);
   if ( (properties !== undefined || required !== undefined || additional !== undefined) && !types.includes('object') ) {
     throw new SchemaError(`${where} has object keywords but no "type": "object"`);
   }

@@ -44,8 +44,6 @@ export interface SessionEngine extends Engine {
 
   closeRoom(): Promise<boolean>;
   rename(displayName: string): Promise<void>;
-
-
   grantedPaths(): string[];
 }
 
