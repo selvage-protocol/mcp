@@ -1,4 +1,3 @@
-
 type RequestId = string | number;
 
 export interface JsonRpcRequest {

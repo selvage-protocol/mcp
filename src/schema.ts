@@ -1,4 +1,3 @@
-
 export interface JsonSchema {
   readonly $schema?: string;
   readonly title?: string;

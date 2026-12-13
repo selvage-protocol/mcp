@@ -159,11 +159,6 @@ export async function readGrantedFile(root: string, path: string): Promise<Grant
   return withLeaf(root, path, (name, sources) => readLeaf(name, sources, path));
 }
 
-/**
- * One granted file's leaf, reached through the governing directory, or why it is not reached:
- * the shared clamp a read and a write both resolve their path through, differing only in what
- * the leaf operation does once the directory has accepted the name.
- */
 async function withLeaf<T>(
   root: string,
   path: string,

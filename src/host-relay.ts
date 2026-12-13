@@ -100,7 +100,6 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
     return false;
   };
 
-  /** Sends one text payload to a peer, or ends it when the queue bound would pass. */
   const transmit = (client: Client, payload: string): void => {
     if (!overQueue(client, Buffer.byteLength(payload, 'utf8'))) {
       client.socket.send(payload);

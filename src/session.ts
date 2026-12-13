@@ -284,7 +284,6 @@ export class Session {
   private cut: GrantCut | undefined;
   private live = false;
   private sessionGeneration = 0;
-  /** Whether the live session was opened with `publishCursor`. */
   private cursorEnabled = false;
   private cursor: { readonly path: string; readonly at: number } | undefined;
   private cursorTimer: ReturnType<typeof setInterval> | undefined;
@@ -690,7 +689,6 @@ export class Session {
     });
   }
 
-  /** The per-session state, cleared the same way whether a session is adopted or ended. */
   private resetSessionState(): void {
     this.problems.length = 0;
     this.seeding.clear();
