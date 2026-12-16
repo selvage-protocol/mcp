@@ -43,16 +43,6 @@
           check-shebang-scripts-are-executable.enable = true;
           forbid-new-submodules.enable = true;
           actionlint.enable = true;
-
-          lychee = {
-            enable = true;
-            files = "^(README\\.md|docs/)";
-            args = [
-              "--config"
-              "lychee.toml"
-              "--no-progress"
-            ];
-          };
         };
       };
     in {
@@ -114,12 +104,7 @@
           "npm test"
         ];
 
-        pre-commit =
-          (selvage.hooks.extendModules {
-            modules = [{hooks.lychee.args = pkgs.lib.mkAfter ["--offline"];}];
-          }).config.run.overrideAttrs {
-            SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-          };
+        pre-commit = selvage.hooks.config.run;
       }
     );
   };

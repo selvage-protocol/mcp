@@ -15,8 +15,7 @@ mkdir -p "$TMPDIR"
 say() { printf '\n=== %s ===\n' "$*"; }
 
 # The runner has no nix and installs the pinned lychee release instead, so on this host the
-# checker comes from nixpkgs when it is not already on PATH — and inside `nix develop` it is,
-# because the flake's hook set puts it there.
+# checker comes from nixpkgs when it is not already on PATH.
 run_lychee() {
   if command -v lychee >/dev/null 2>&1; then
     lychee "$@"
