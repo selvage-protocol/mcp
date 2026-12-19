@@ -31,15 +31,15 @@
   },
   "dependencies": {
     "lib0": "0.2.121",
-    "ws": "8.23.3",
+    "ws": "8.23.4",
     "y-protocols": "1.0.7",
     "yjs": "13.6.33"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "@types/node": "^26.6.12",
     "@types/ws": "8.18.2",
     "esbuild": "^0.28.2",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
