@@ -210,3 +210,36 @@ test('a guest that joins after the host seeded a path is answered from the room'
   assert.equal(inRoom.split(body).length - 1, 1, `the room holds the text ${inRoom.split(body).length - 1} times`);
   assert.equal(await readFile(join(hostFolder, 'one.txt'), 'utf8'), body, "the host's folder holds something else");
 });
+
+test('a guest write or edit of an unlisted path is refused at once', { timeout: STEP_MS * 2 }, async (t) => {
+  const selvaged = await RealSelvaged.start();
+  t.after(async () => {
+    await selvaged.stop();
+  });
+
+  const hostFolder = await scratch('e2e-unlisted-host');
+  const guestFolder = await scratch('e2e-unlisted-guest');
+  await put(hostFolder, 'a.txt', 'ada types here\n');
+
+  const host = await Tool.start(t, 'host', {
+    cwd: hostFolder,
+    env: { ...process.env, SELVAGE_SERVER_URL: selvaged.wsBase, SELVAGE_DISPLAY_NAME: 'ada' },
+  });
+  const guest = await Tool.start(t, 'guest', {
+    cwd: guestFolder,
+    env: { ...process.env, SELVAGE_DISPLAY_NAME: 'grace' },
+  });
+
+  const hosted = await host.call('session_host', { folder: hostFolder });
+  const joined = await guest.call('session_join', { invite: inviteOf(hosted) });
+  assert.ok(joined.includes(roomIdOf(hosted)), `the guest joined another room: ${joined}`);
+
+  const started = Date.now();
+  const wrote = await guest.raw('write_file', { path: 'new.txt', content: 'unlisted\n' }, 5_000);
+  assert.match(wrote, /^refused: the room granted no such path:/, wrote);
+  const edited = await guest.raw(
+    'edit_file', { path: 'new.txt', old_string: 'a', new_string: 'b' }, 5_000,
+  );
+  assert.match(edited, /^refused: the room granted no such path:/, edited);
+  assert.ok(Date.now() - started < 3_000, `the refusals took ${Date.now() - started} ms`);
+});

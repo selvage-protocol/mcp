@@ -210,6 +210,7 @@ export class Session {
   private root: string | undefined;
   private cut: GrantCut | undefined;
   private live = false;
+  private roomGone = false;
   private sessionGeneration = 0;
   private cursorEnabled = false;
   private cursor: { readonly path: string; readonly at: number } | undefined;
@@ -565,6 +566,16 @@ export class Session {
         `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`);
     }
     this.assertGrantPath(path);
+    if (!this.listingSet.has(path)) {
+      await this.until(() => this.listingSet.has(path), this.grantWaitMs);
+    }
+    if (generation !== this.sessionGeneration || this.engine !== engine) {
+      throw new SessionRefused('no-session', `editing ${path} outlived the session it started in`);
+    }
+    if (!this.listingSet.has(path)) {
+      throw new SessionRefused('not-granted',
+        `${path} is not in the room's listing, so there is no shared text for it here`);
+    }
     await engine.open(path);
     let wanted: string;
     let caret: number | undefined;
@@ -672,6 +683,7 @@ export class Session {
     this.notifyBaseline.clear();
     this.notifyGone.clear();
     this.listingSet.clear();
+    this.roomGone = false;
     this.lastPeers.clear();
     this.pendingPeers = false;
     this.pendingListing = false;
@@ -734,13 +746,21 @@ export class Session {
     return engine;
   }
 
+  private markLive(): void {
+    if (!this.roomGone) this.live = true;
+  }
+
   private noteEvent(event: EngineEvent): void {
     switch (event.type) {
-      case 'reconnecting': case 'disconnected': case 'roomGone': this.live = false;
+      case 'reconnecting': case 'disconnected': this.live = false;
+        this.wakeWaiters();
+        break;
+      case 'roomGone': this.roomGone = true;
+        this.live = false;
         this.wakeWaiters();
         break;
       case 'documentChanged': {
-        this.live = true;
+        this.markLive();
         void this.applyFromRoom(event.path);
 
         try {
@@ -751,7 +771,7 @@ export class Session {
         }
         break;
       }
-      case 'documentsChanged': this.live = true;
+      case 'documentsChanged': this.markLive();
         this.watchGeneration += 1;
         this.listingCache = undefined;
         // A document entering or leaving the open set can appear or disappear without a
@@ -760,7 +780,7 @@ export class Session {
         for (const path of event.documents) this.dirtyPaths.add(path);
         void this.seedRoom(event.documents);
         break;
-      case 'grantChanged': this.live = true;
+      case 'grantChanged': this.markLive();
         this.listingCache = undefined;
         this.watchGeneration += 1;
         this.pendingListing = true;
@@ -768,7 +788,7 @@ export class Session {
         this.wakeWaiters();
         break;
       case 'peersChanged': {
-        this.live = true;
+        this.markLive();
         try {
           this.recordPeers(event.peers);
         } catch (error: unknown) {
@@ -777,7 +797,7 @@ export class Session {
         }
         break;
       }
-      case 'presenceChanged': case 'hostAttached': this.live = true;
+      case 'presenceChanged': case 'hostAttached': this.markLive();
         break;
       case 'sessionError': this.note(undefined, 'room-error',
           `the room refused something with no request to attach it to: ${event.code} ${event.message}`);
@@ -1180,7 +1200,7 @@ export class Session {
     }
     const peers = includeRoster && this.pendingPeers;
     const listing = includeRoster && this.pendingListing;
-    if (changes.length === 0 && !peers && !listing) {
+    if (changes.length === 0 && (this.roomGone || (!peers && !listing))) {
 
       return this.live ? undefined : this.report(watched, { ended: true }, engine.session());
     }

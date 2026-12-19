@@ -465,6 +465,15 @@ test('a read of a path outside the room\'s listing is refused, and nothing is op
   await assert.rejects(session.read('../a.txt'), refused('not-granted'));
   assert.deepEqual(engine.calls.filter((call) => call.startsWith('open')), []);
 });
+test('a write or edit of a path outside the room\'s listing is refused before anything is opened', async () => {
+  const engine = new StubEngine({ listing: ['a.txt'] });
+  const session = new Session({ engines: new StubFactory(engine) });
+  await session.join({ invite: INVITE, displayName: 'agent' });
+
+  await assert.rejects(session.write('b.txt', 'x'), refused('not-granted'));
+  await assert.rejects(session.edit('b.txt', { start: 0, end: 0, text: 'x' }), refused('not-granted'));
+  assert.deepEqual(engine.calls.filter((call) => call.startsWith('open')), []);
+});
 
 test('a read the room never answers ends at its deadline, saying what it saw', async () => {
   const engine = new StubEngine({ listing: ['a.txt'] });
@@ -546,6 +555,12 @@ test('the room\'s own events are what the session reports about itself', async (
   assert.equal(session.status().live, true);
   engine.emit({ type: 'roomGone', reason: 'the host left' });
   assert.equal(session.status().live, false);
+  engine.emit({ type: 'peersChanged', peers: [] });
+  engine.emit({ type: 'documentsChanged', documents: [] });
+  engine.emit({ type: 'documentChanged', path: 'a.txt' });
+  engine.emit({ type: 'presenceChanged', presence: [] });
+  engine.emit({ type: 'hostAttached', peer: peer('p1', 'dana', 'host') });
+  assert.equal(session.status().live, false, 'a later event revived a gone room');
 
   await session.rename('somebody else');
   assert.equal(engine.calls.includes('rename somebody else'), true);

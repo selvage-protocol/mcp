@@ -76,3 +76,52 @@ test('one seat waits and another edits: the wait returns the hunk, not its deadl
   assert.equal(await readFile(join(hostFolder, 'a.txt'), 'utf8'), 'ada types here\n');
 });
 
+test('a host leaving ends a guest wait and marks the guest not live', { timeout: WAIT_MS * 2 }, async (t) => {
+  const selvaged = await RealSelvaged.start();
+  t.after(async () => {
+    await selvaged.stop();
+  });
+
+  const hostFolder = await scratch('e2e-leave-host');
+  const guestFolder = await scratch('e2e-leave-guest');
+  await put(hostFolder, 'a.txt', 'ada types here\n');
+
+  const host = await Tool.start(t, 'host', {
+    cwd: hostFolder,
+    env: { ...process.env, SELVAGE_SERVER_URL: selvaged.wsBase, SELVAGE_DISPLAY_NAME: 'ada' },
+  });
+  const guest = await Tool.start(t, 'guest', {
+    cwd: guestFolder,
+    env: { ...process.env, SELVAGE_DISPLAY_NAME: 'grace' },
+  });
+
+  const hosted = await host.call('session_host', { folder: hostFolder });
+  const joined = await guest.call('session_join', { invite: inviteOf(hosted) });
+  assert.ok(joined.includes(roomIdOf(hosted)), `the guest joined another room: ${joined}`);
+  await until(
+    'the host to see the guest',
+    () => host.raw('session_status'),
+    (text) => /^participants: 2$/m.test(text),
+    STEP_MS,
+  );
+
+  const started = Date.now();
+  const waitId = guest.send('wait_for_change', { paths: ['a.txt'], timeout_ms: WAIT_MS });
+  const before = await guest.call('session_status', {}, 5_000);
+  assert.match(before, /^live: yes$/m, before);
+
+  const left = await host.call('session_leave', {});
+  assert.match(left, /left the room/);
+  const report = await guest.answered(waitId, 'wait_for_change', WAIT_MS * 2);
+  assert.match(report, /^no change before the room stopped being live:/, report);
+  assert.ok(!report.includes('no change within'), `the wait timed out instead of ending: ${report}`);
+  assert.ok(
+    Date.now() - started < WAIT_MS / 2,
+    `the wait ended at ${Date.now() - started} ms, too close to its ${WAIT_MS} ms deadline to prove it was woken`,
+  );
+
+  const after = await guest.raw('session_status');
+  assert.match(after, /^live: no\b/m, after);
+  assert.match(after, /^participants: 1$/m, after);
+});
+
