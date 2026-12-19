@@ -211,6 +211,22 @@ test('a room that stops being live ends a wait early rather than leaving it to i
   assert.equal(report.ended, true);
   assert.equal(report.timedOut, false);
 });
+test('a room gone is not revived by events that follow it', { timeout: 5_000 }, async () => {
+  const engine = new StubEngine({
+    listing: ['a.txt'],
+    documents: ['a.txt'],
+    texts: new Map([['a.txt', 'a\n']]),
+  });
+  const session = await joined(engine);
+  await session.waitForChange({ timeoutMs: 100 });
+
+  const waiting = session.waitForChange({ timeoutMs: 2_000 });
+  engine.emit({ type: 'roomGone', reason: 'the host left' });
+  engine.emit({ type: 'peersChanged', peers: [] });
+  const report: WaitReport = await waiting;
+  assert.equal(report.ended, true);
+  assert.equal(report.timedOut, false);
+});
 
 test('leaving under a held wait settles it at once, rather than at a deadline with no room', { timeout: 5_000 }, async () => {
   const engine = new StubEngine({
