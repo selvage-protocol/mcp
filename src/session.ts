@@ -566,13 +566,15 @@ export class Session {
         `this seat holds ${path} in a room that seats it as a viewer, whose edits nobody else receives`);
     }
     this.assertGrantPath(path);
-    if (!this.listingSet.has(path) &&
-        !(await this.until(() => this.listingSet.has(path), this.grantWaitMs))) {
-      throw new SessionRefused('not-granted',
-        `${path} is not in the room's listing, so there is no shared text for it here`);
+    if (!this.listingSet.has(path)) {
+      await this.until(() => this.listingSet.has(path), this.grantWaitMs);
     }
     if (generation !== this.sessionGeneration || this.engine !== engine) {
       throw new SessionRefused('no-session', `editing ${path} outlived the session it started in`);
+    }
+    if (!this.listingSet.has(path)) {
+      throw new SessionRefused('not-granted',
+        `${path} is not in the room's listing, so there is no shared text for it here`);
     }
     await engine.open(path);
     let wanted: string;
@@ -1198,7 +1200,7 @@ export class Session {
     }
     const peers = includeRoster && this.pendingPeers;
     const listing = includeRoster && this.pendingListing;
-    if (changes.length === 0 && !peers && !listing) {
+    if (changes.length === 0 && (this.roomGone || (!peers && !listing))) {
 
       return this.live ? undefined : this.report(watched, { ended: true }, engine.session());
     }
